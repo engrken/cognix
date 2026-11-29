@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { hasValidServiceToken, type CognixApplication } from "@/lib/auth";
 import { getCapabilityPolicy } from "@/lib/agent-registry";
+import { recordIntegrationAuditEvent } from "@/lib/integration-audit";
 import {
   generateModelText,
   ModelGatewayError,
@@ -59,6 +60,43 @@ const RESPONSE_HEADERS = {
   "Cache-Control": "no-store",
   "X-Robots-Tag": "noindex, nofollow",
 };
+
+type AuditOutcome = "completed" | "denied" | "failed";
+type AuditReason =
+  | "completed"
+  | "unauthorized"
+  | "capability_disabled"
+  | "capability_not_enabled"
+  | "invalid_input"
+  | "not_configured"
+  | "model_unavailable"
+  | "capability_not_implemented";
+
+async function recordAudit(
+  request: Pick<NormalizedRequest, "app" | "task">,
+  outcome: AuditOutcome,
+  reason: AuditReason,
+  durationMs: number | null = null,
+) {
+  try {
+    await recordIntegrationAuditEvent({
+      app: request.app,
+      task: request.task,
+      outcome,
+      reason,
+      durationMs,
+    });
+  } catch {
+    // Audit persistence must never make an application capability fail.
+    // The warning contains only allowlisted metadata, never request content.
+    console.warn("COGNIX integration audit write failed", {
+      app: request.app,
+      task: request.task,
+      outcome,
+      reason,
+    });
+  }
+}
 
 const SYSTEM_HELP_PROMPT = [
   "You are the SAGA Virtual Assistant's product-use guide, operating through COGNIX.",
@@ -141,11 +179,17 @@ export async function POST(request: Request) {
   }
 
   if (!hasValidServiceToken(request, normalized.app)) {
+    await recordAudit(normalized, "denied", "unauthorized");
     return apiError(401, "unauthorized", "A valid application-specific service token is required.", normalized);
   }
 
   const policy = getCapabilityPolicy(normalized.app, normalized.task);
   if (!policy || policy.state !== "enabled" || policy.modelAccess !== "enabled") {
+    await recordAudit(
+      normalized,
+      "denied",
+      policy?.state === "disabled" ? "capability_disabled" : "capability_not_enabled",
+    );
     return apiError(
       policy?.state === "disabled" ? 403 : 501,
       policy?.state === "disabled" ? "capability_disabled" : "capability_not_enabled",
@@ -158,6 +202,7 @@ export async function POST(request: Request) {
   if (normalized.app === "saga" && normalized.task === "system-help") {
     const parsed = SystemHelpSchema.safeParse(normalized.input);
     if (!parsed.success) {
+      await recordAudit(normalized, "denied", "invalid_input");
       return apiError(400, "invalid_input", "Provide one supported SAGA help-topic code.", normalized);
     }
 
@@ -170,10 +215,10 @@ export async function POST(request: Request) {
         maxOutputTokens: 650,
       });
 
+      await recordAudit(normalized, "completed", "completed", Date.now() - start);
       console.info("COGNIX SAGA system help completed", {
         app: normalized.app,
         task: normalized.task,
-        requestId: normalized.requestId,
         topic: parsed.data.topic,
         durationMs: Date.now() - start,
         inputTokens: result.usage?.inputTokens ?? null,
@@ -194,20 +239,22 @@ export async function POST(request: Request) {
       }, { headers: RESPONSE_HEADERS });
     } catch (error) {
       if (error instanceof ModelNotConfiguredError) {
+        await recordAudit(normalized, "failed", "not_configured", Date.now() - start);
         return apiError(503, "not_configured", "The SAGA system-help model is not configured. No application records were accessed.", normalized);
       }
       const gatewayStatus = error instanceof ModelGatewayError ? error.status : null;
       console.error("COGNIX SAGA system help failed", {
         app: normalized.app,
         task: normalized.task,
-        requestId: normalized.requestId,
         gatewayStatus,
         failureType: error instanceof ModelGatewayError ? "gateway" : "internal",
       });
+      await recordAudit(normalized, "failed", "model_unavailable", Date.now() - start);
       return apiError(502, "model_unavailable", "SAGA system guidance could not be generated. No application records were accessed or changed.", normalized, { gatewayStatus });
     }
   }
 
+  await recordAudit(normalized, "denied", "capability_not_implemented");
   return apiError(
     501,
     "capability_not_implemented",
