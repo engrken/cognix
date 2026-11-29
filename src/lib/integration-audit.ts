@@ -8,6 +8,22 @@ const RETENTION_MS = 30 * 24 * 60 * 60 * 1_000;
 const RETENTION_DAYS = 30;
 
 const appSchema = z.enum(["saga", "clear", "roamph"]);
+const taskSchema = z.enum([
+  "system-help",
+  "teacher-summary",
+  "learning-resource",
+  "management-assistance",
+  "fleet-assistance",
+]);
+const allowedTasks: Record<z.infer<typeof appSchema>, ReadonlySet<string>> = {
+  saga: new Set(["system-help", "teacher-summary", "learning-resource"]),
+  clear: new Set(["management-assistance"]),
+  roamph: new Set(["fleet-assistance"]),
+};
+function hasAllowedAppTask(value: { app: z.infer<typeof appSchema>; task: string }) {
+  return allowedTasks[value.app].has(value.task);
+}
+
 const outcomeSchema = z.enum(["completed", "denied", "failed"]);
 const reasonSchema = z.enum([
   "completed",
@@ -22,16 +38,21 @@ const reasonSchema = z.enum([
 
 const auditInputSchema = z.object({
   app: appSchema,
-  task: z.string().trim().min(1).max(80).regex(/^[a-z][a-z0-9-]*$/),
+  task: taskSchema,
   outcome: outcomeSchema,
   reason: reasonSchema,
   durationMs: z.number().int().min(0).max(120_000).nullable(),
-}).strict();
+}).strict().refine(hasAllowedAppTask);
 
-const storedEventSchema = auditInputSchema.extend({
+const storedEventSchema = z.object({
+  app: appSchema,
+  task: taskSchema,
+  outcome: outcomeSchema,
+  reason: reasonSchema,
+  durationMs: z.number().int().min(0).max(120_000).nullable(),
   id: z.string().uuid(),
   occurredAt: z.string().datetime({ offset: true }),
-}).strict();
+}).strict().refine(hasAllowedAppTask);
 
 const documentSchema = z.object({
   version: z.literal(1),

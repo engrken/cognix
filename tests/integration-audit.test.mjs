@@ -43,7 +43,16 @@ test("rejects unknown applications, malformed task names, and unrecognized outco
     app: "unknown-app", task: "system-help", outcome: "completed", reason: "completed",
   }), null);
   assert.equal(buildIntegrationAuditEvent({
+    app: "saga", task: "system-help", outcome: "completed", reason: "completed",
+  }), null);
+  assert.equal(buildIntegrationAuditEvent({
     app: "saga", task: "system help", outcome: "completed", reason: "completed",
+  }), null);
+  assert.equal(buildIntegrationAuditEvent({
+    app: "clear", task: "system-help", outcome: "completed", reason: "completed",
+  }), null);
+  assert.equal(buildIntegrationAuditEvent({
+    app: "saga", task: "arbitrary-private-marker", outcome: "completed", reason: "completed",
   }), null);
   assert.equal(buildIntegrationAuditEvent({
     app: "saga", task: "system-help", outcome: "approved", reason: "completed",
