@@ -38,6 +38,9 @@ jobs:
       - name: ESLint
         run: npm run lint
 
+      - name: Redacted integration audit tests
+        run: npm run test:audit
+
       - name: Health response and history diagnostics regression tests
         run: node --experimental-strip-types --test tests/health-payload.test.mjs tests/health-probe-history.test.mjs tests/monitor-timeouts.test.mjs
 
