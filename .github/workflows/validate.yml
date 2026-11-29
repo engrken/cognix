@@ -38,5 +38,8 @@ jobs:
       - name: ESLint
         run: npm run lint
 
+      - name: Redacted integration audit tests
+        run: npm run test:audit
+
       - name: Next.js production build
         run: npm run build
