@@ -106,7 +106,7 @@ function Metric({
 }
 
 function AccountCard({ source }: { source: AccountUsageSource }) {
-  const hasRealMetrics = source.state === "connected";
+  const hasRealMetrics = source.state === "connected" && [totals.requests, totals.inputTokens, totals.outputTokens, totals.totalTokens, totals.costUsd, totals.creditBalanceUsd, totals.tokenPassBalanceUsd, totals.lifetimeSpendUsd].some((value) => value !== null);
   const totals = source.totals;
   return (
     <article className={styles.accountCard}>
@@ -174,7 +174,7 @@ function AccountCard({ source }: { source: AccountUsageSource }) {
         <span>Refresh target: {Math.round(source.recommendedRefreshSeconds / 60)} min</span>
         {source.documentationUrl && (
           <a href={source.documentationUrl} target="_blank" rel="noreferrer">
-            Provider docs <Icon name="external" size={12} />
+            Provider details <Icon name="external" size={12} />
           </a>
         )}
       </div>
@@ -233,7 +233,7 @@ export default function UsageDashboard() {
               <h1>Usage</h1>
               <span className={styles.liveBadge}><i /> ACCOUNT-BACKED MONITORING</span>
             </div>
-            <p>Actual provider-reported usage, credit balances, and subscription visibility across your AI accounts.</p>
+            <p>Provider-reported usage where available, verified API connections, and subscription visibility across your AI accounts.</p>
           </div>
           <div className={styles.headerActions}>
             <span className={styles.connectionPill} data-state={connected > 0 ? "connected" : "not_configured"}>
@@ -267,7 +267,7 @@ export default function UsageDashboard() {
           <div className={styles.statCard}>
             <span>Connected API sources</span>
             <strong>{loading && !snapshot ? "…" : connected}</strong>
-            <small>Providers reporting live account data</small>
+            <small>Provider reports or verified API-key access</small>
           </div>
           <div className={styles.statCard}>
             <span>API requests · 7 days</span>
@@ -289,7 +289,7 @@ export default function UsageDashboard() {
         <section className={styles.sectionHeader}>
           <div>
             <h2>API account usage</h2>
-            <p>Usage and billing data fetched directly from connected provider account APIs.</p>
+            <p>Provider usage reports where available; lightweight key checks where account quotas are not exposed.</p>
           </div>
           <span className={styles.sectionHint}><Icon name="shield" size={14} /> Admin-session protected</span>
         </section>
@@ -356,15 +356,13 @@ export default function UsageDashboard() {
           </div>
           <div className={styles.envGrid}>
             <div><strong>OPENAI_ADMIN_KEY</strong><span>OpenAI organization Admin API key · expected prefix sk-admin-</span></div>
-            <div><strong>ANTHROPIC_ADMIN_API_KEY</strong><span>Claude Console Admin API key · expected prefix sk-ant-admin01-</span></div>
+            <div><strong>ANTHROPIC_USAGE_API_KEY</strong><span>Unscoped Claude Console personal/service-account key or Admin API key. Workspace-scoped keys are not supported.</span></div>
             <div><strong>CURSOR_ADMIN_API_KEY</strong><span>Cursor Team Admin API key · hourly refresh recommended</span></div>
             <div><strong>XAI_MANAGEMENT_KEY</strong><span>xAI Management API key · read usage permission</span></div>
             <div><strong>XAI_TEAM_ID</strong><span>Team ID associated with the xAI Management API key</span></div>
-            <div><strong>GOOGLE_CLOUD_PROJECT_ID</strong><span>Google Cloud project ID that owns the Gemini API key</span></div>
-            <div><strong>GOOGLE_API_KEY_ID</strong><span>Non-secret Google API key ID (not the API key value)</span></div>
-            <div><strong>GOOGLE_CLOUD_MONITORING_SERVICE_ACCOUNT_JSON</strong><span>Service account JSON with Monitoring Viewer role; stored as a Vercel secret</span></div>
+            <div><strong>GEMINI_API_KEY</strong><span>One Google AI Studio API key. Verifies key access without generation calls; quota totals remain in the AI Studio dashboard.</span></div>
           </div>
-          <p className={styles.setupFootnote}>Add each credential under Vercel → Cognix → Settings → Environment Variables. Use Production and Preview targets as appropriate, then redeploy. Vercel AI Gateway uses Cognix&apos;s existing deployment OIDC identity and needs no extra key.</p>
+          <p className={styles.setupFootnote}>Add only the keys you use under Vercel → Cognix → Settings → Environment Variables, then redeploy. Gemini needs only GEMINI_API_KEY—no service account or Cloud Monitoring role. Anthropic accepts an unscoped personal/service-account API key or an Admin API key. Vercel AI Gateway uses the existing deployment OIDC identity.</p>
         </section>
 
         <footer className={styles.footer}>
