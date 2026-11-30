@@ -429,19 +429,57 @@ async function collectCursor(): Promise<AccountUsageSource> {
 
   const period = periodForDays(7);
   const basic = Buffer.from(key + ":").toString("base64");
-  const result = await fetchJson("https://api.cursor.com/teams/daily-usage-data", {
-    method: "POST",
-    headers: {
-      Authorization: "Basic " + basic,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      startDate: period.start.getTime(),
-      endDate: period.end.getTime(),
-    }),
-  });
+  let dailyRows: JsonRecord[] = [];
+  let dailyPage = 1;
+  let dailyHasMore = true;
+  let dailyComplete = true;
 
-  if (!result.ok || !result.data) {
+  while (dailyHasMore && dailyPage <= 10) {
+    const dailyResponse = await fetchJson("https://api.cursor.com/teams/daily-usage-data", {
+      method: "POST",
+      headers: {
+        Authorization: "Basic " + basic,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        startDate: period.start.getTime(),
+        endDate: period.end.getTime(),
+        page: dailyPage,
+        pageSize: 1000,
+      }),
+    });
+
+    if (!dailyResponse.ok || !dailyResponse.data) {
+      dailyComplete = false;
+      dailyHasMore = false;
+      break;
+    }
+
+    dailyRows.push(
+      ...asArray(dailyResponse.data.data)
+        .map(asRecord)
+        .filter((item): item is JsonRecord => Boolean(item)),
+    );
+    const pagination = asRecord(dailyResponse.data.pagination);
+    dailyHasMore = pagination?.hasNextPage === true;
+    dailyPage += 1;
+  }
+
+  if (!dailyComplete || dailyHasMore) {
+    return makeSource({
+      id: "cursor-team",
+      name,
+      product: "Cursor Team usage",
+      accountScope: "Cursor Team Admin API",
+      state: "error",
+      recommendedRefreshSeconds: 3600,
+      message: "Cursor daily usage pagination could not be completed. No partial totals are displayed.",
+      lastCheckedAt: new Date().toISOString(),
+      periodStart: period.start.toISOString(),
+      periodEnd: period.end.toISOString(),
+      documentationUrl: "https://prod.cursor.com/docs/account/teams/admin-api",
+    });
+  }
     return makeSource({
       id: "cursor-team",
       name,
@@ -457,7 +495,7 @@ async function collectCursor(): Promise<AccountUsageSource> {
     });
   }
 
-  const parsed = parseCursorDailyUsage(result.data);
+  const parsed = parseCursorDailyUsage({ data: dailyRows });
   let eventRows: JsonRecord[] = [];
   let eventFetchSucceeded = true;
   let eventHasMore = true;
@@ -513,7 +551,7 @@ async function collectCursor(): Promise<AccountUsageSource> {
     recommendedRefreshSeconds: 3600,
     message: eventsComplete
       ? "Connected. Daily request counts are raw usage events; billable request units, charged cost, and tokens come from the paginated hourly events endpoint. This is Team reporting, not a personal Cursor Pro/Ultra quota meter."
-      : "Connected to daily Team activity. The hourly event pages were incomplete or unavailable, so event-derived tokens, cost, and billable request units are not reported."
+      : "Connected to daily Team activity. The hourly event pages were incomplete or unavailable, so event-derived tokens, cost, and billable request units are not reported.",
     lastCheckedAt: new Date().toISOString(),
     periodStart: period.start.toISOString(),
     periodEnd: period.end.toISOString(),
