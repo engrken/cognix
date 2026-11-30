@@ -1,3 +1,4 @@
+import { createSign } from "node:crypto";
 import { getVercelOidcToken } from "@vercel/oidc";
 import { getCognixModelUsage } from "./ledger";
 import type {
@@ -19,6 +20,8 @@ const ZERO_TOTALS: UsageTotals = {
   totalTokens: null,
   costUsd: null,
   creditBalanceUsd: null,
+  tokenPassBalanceUsd: null,
+  tokenPassResetsAt: null,
   lifetimeSpendUsd: null,
   includedRequests: null,
   usageBasedRequests: null,
@@ -639,6 +642,9 @@ async function collectVercelGateway(): Promise<AccountUsageSource> {
 
   const balance = numberOrNull(result.data.balance);
   const lifetimeSpend = numberOrNull(result.data.total_used);
+  const tokenPass = asRecord(result.data.token_pass);
+  const tokenPassBalance = numberOrNull(tokenPass?.remaining);
+  const tokenPassResetsAt = typeof tokenPass?.resets_at === "string" ? tokenPass.resets_at : null;
   return makeSource({
     id: "vercel-ai-gateway",
     name,
@@ -650,9 +656,169 @@ async function collectVercelGateway(): Promise<AccountUsageSource> {
     totals: {
       ...ZERO_TOTALS,
       creditBalanceUsd: balance,
+      tokenPassBalanceUsd: tokenPassBalance,
+      tokenPassResetsAt,
       lifetimeSpendUsd: lifetimeSpend,
     },
     documentationUrl: "https://vercel.com/docs/ai-gateway/observability-and-spend/usage",
+  });
+}
+
+function base64Url(value: string | Buffer) {
+  return Buffer.from(value).toString("base64url");
+}
+
+async function getGoogleMonitoringAccessToken(serviceAccountJson: string): Promise<string | null> {
+  try {
+    const account = JSON.parse(serviceAccountJson) as JsonRecord;
+    const clientEmail = typeof account.client_email === "string" ? account.client_email : "";
+    const privateKey = typeof account.private_key === "string" ? account.private_key : "";
+    const tokenUri = typeof account.token_uri === "string" ? account.token_uri : "https://oauth2.googleapis.com/token";
+
+    // Keep the token exchange endpoint fixed to Google's OAuth server.
+    if (!clientEmail || !privateKey || tokenUri !== "https://oauth2.googleapis.com/token") return null;
+
+    const now = Math.floor(Date.now() / 1000);
+    const unsigned = [
+      base64Url(JSON.stringify({ alg: "RS256", typ: "JWT" })),
+      base64Url(JSON.stringify({
+        iss: clientEmail,
+        scope: "https://www.googleapis.com/auth/monitoring.read",
+        aud: tokenUri,
+        iat: now,
+        exp: now + 3_600,
+      })),
+    ].join(".");
+    const signer = createSign("RSA-SHA256");
+    signer.update(unsigned);
+    signer.end();
+    const assertion = unsigned + "." + signer.sign(privateKey).toString("base64url");
+
+    const response = await fetch(tokenUri, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
+        assertion,
+      }),
+      cache: "no-store",
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    const tokenPayload = asRecord(await response.json().catch(() => null));
+    return response.ok && typeof tokenPayload?.access_token === "string"
+      ? tokenPayload.access_token
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+async function collectGeminiDeveloperApi(): Promise<AccountUsageSource> {
+  const name = "Gemini Developer API";
+  const projectId = process.env.GOOGLE_CLOUD_PROJECT_ID?.trim();
+  const apiKeyId = process.env.GOOGLE_API_KEY_ID?.trim();
+  const serviceAccountJson = process.env.GOOGLE_CLOUD_MONITORING_SERVICE_ACCOUNT_JSON?.trim();
+
+  if (!projectId || !apiKeyId || !serviceAccountJson) {
+    return makeSource({
+      id: "gemini-developer-api",
+      name,
+      product: "Google AI Studio / Gemini API request monitoring",
+      accountScope: "Gemini Developer API key scoped to one Google Cloud project; not Gemini Advanced subscription usage",
+      message: "Not connected. Add GOOGLE_CLOUD_PROJECT_ID, GOOGLE_API_KEY_ID, and GOOGLE_CLOUD_MONITORING_SERVICE_ACCOUNT_JSON. The service account needs Monitoring Viewer access on the project. Use a restricted Gemini API key and its non-secret key ID.",
+      documentationUrl: "https://ai.google.dev/gemini-api/docs/monitoring",
+    });
+  }
+
+  if (!/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(projectId) || !/^[a-zA-Z0-9_-]{8,128}$/.test(apiKeyId)) {
+    return makeSource({
+      id: "gemini-developer-api",
+      name,
+      product: "Google AI Studio / Gemini API request monitoring",
+      accountScope: "Gemini Developer API key scoped to one Google Cloud project",
+      state: "error",
+      message: "Google Cloud project ID or API key ID has an invalid format. Check the non-secret project and key IDs in Google Cloud Console.",
+      documentationUrl: "https://ai.google.dev/gemini-api/docs/monitoring",
+    });
+  }
+
+  const accessToken = await getGoogleMonitoringAccessToken(serviceAccountJson);
+  if (!accessToken) {
+    return makeSource({
+      id: "gemini-developer-api",
+      name,
+      product: "Google AI Studio / Gemini API request monitoring",
+      accountScope: "Gemini Developer API key scoped to one Google Cloud project",
+      state: "error",
+      message: "Google service-account authentication failed. Confirm the JSON credential is valid and its service account has Monitoring Viewer access. No credential details are logged or returned.",
+      lastCheckedAt: new Date().toISOString(),
+      documentationUrl: "https://cloud.google.com/monitoring/access-control",
+    });
+  }
+
+  const period = periodForDays(7);
+  const filter = [
+    'metric.type = "serviceruntime.googleapis.com/api/request_count"',
+    'resource.type = "consumed_api"',
+    'resource.labels.project_id = "' + projectId + '"',
+    'metric.labels.credential_id = "apikey:' + apiKeyId + '"',
+    'metric.labels.service_name = "generativelanguage.googleapis.com"',
+  ].join(" AND ");
+  const params = new URLSearchParams({
+    filter,
+    "interval.startTime": period.start.toISOString(),
+    "interval.endTime": period.end.toISOString(),
+    "aggregation.alignmentPeriod": "86400s",
+    "aggregation.perSeriesAligner": "ALIGN_SUM",
+    view: "FULL",
+    pageSize: "1000",
+  });
+  const result = await fetchJson(
+    "https://monitoring.googleapis.com/v3/projects/" + encodeURIComponent(projectId) + "/timeSeries?" + params.toString(),
+    { headers: { Authorization: "Bearer " + accessToken } },
+  );
+
+  if (!result.ok || !result.data) {
+    return makeSource({
+      id: "gemini-developer-api",
+      name,
+      product: "Google AI Studio / Gemini API request monitoring",
+      accountScope: "Gemini Developer API key scoped to one Google Cloud project",
+      state: "error",
+      message: apiErrorMessage(result.status) + " Confirm Cloud Monitoring API is enabled and the service account has Monitoring Viewer access.",
+      lastCheckedAt: new Date().toISOString(),
+      periodStart: period.start.toISOString(),
+      periodEnd: period.end.toISOString(),
+      documentationUrl: "https://cloud.google.com/monitoring/api/v3/filters",
+    });
+  }
+
+  const series = asArray(result.data.timeSeries)
+    .map(asRecord)
+    .filter((item): item is JsonRecord => Boolean(item));
+  const requests = sumNumbers(series.flatMap((item) =>
+    asArray(item.points).map((point) => {
+      const value = asRecord(asRecord(point)?.value);
+      return value?.int64Value ?? value?.doubleValue ?? null;
+    })
+  )) ?? 0;
+
+  return makeSource({
+    id: "gemini-developer-api",
+    name,
+    product: "Google AI Studio / Gemini API request monitoring",
+    state: "connected",
+    accountScope: "Project-level request counts filtered to one Gemini API key ID; not a personal Gemini Advanced quota",
+    message: "Connected through Google Cloud Monitoring. Requests are actual Cloud Monitoring counts for this Gemini API key over the last 7 days. Token and cost values are not exposed by this metric and remain unavailable. Metrics can lag by several minutes.",
+    lastCheckedAt: new Date().toISOString(),
+    periodStart: period.start.toISOString(),
+    periodEnd: period.end.toISOString(),
+    totals: {
+      ...ZERO_TOTALS,
+      requests,
+    },
+    recommendedRefreshSeconds: 300,
+    documentationUrl: "https://cloud.google.com/blog/topics/developers-practitioners/api-keys-are-open-secrets",
   });
 }
 
@@ -687,7 +853,7 @@ function subscriptionSources(cursorConnected: boolean) {
       name: "Gemini Advanced",
       planType: "Personal subscription",
       state: "not_exposed" as const,
-      message: "Gemini Developer API usage and Google One AI plan allowances are separate. No supported public endpoint exposes an individual's Gemini Advanced remaining allowance.",
+      message: "Gemini Developer API usage and Google AI Studio account usage are separate from Google One AI plan allowances. No supported public endpoint exposes an individual's Gemini Advanced remaining allowance.",
       usageUrl: "https://gemini.google.com/",
     },
     {
@@ -713,16 +879,17 @@ function subscriptionSources(cursorConnected: boolean) {
 
 export async function collectAccountUsage(): Promise<AccountUsageSnapshot> {
   const generatedAt = new Date().toISOString();
-  const [vercel, anthropic, openai, cursor, xai, cognixModelUsage] = await Promise.all([
+  const [vercel, anthropic, openai, cursor, xai, gemini, cognixModelUsage] = await Promise.all([
     collectVercelGateway(),
     collectAnthropic(),
     collectOpenAi(),
     collectCursor(),
     collectXai(),
+    collectGeminiDeveloperApi(),
     getCognixModelUsage(7),
   ]);
 
-  const apiAccounts = [vercel, anthropic, openai, xai, cursor];
+  const apiAccounts = [vercel, anthropic, openai, xai, cursor, gemini];
   const warnings = apiAccounts
     .filter((item) => item.state === "error")
     .map((item) => item.name + ": " + item.message);
