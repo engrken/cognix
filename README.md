@@ -41,12 +41,13 @@ The protected `/admin` dashboard provides live health checks, persistent availab
 
 The protected `/admin/usage` page separates provider API usage and balances from consumer subscription-plan allowances. It does not infer quota percentages or reset times.
 
-- Vercel AI Gateway credit balance and lifetime spend use the deployment OIDC identity (`AI_GATEWAY_API_KEY` is optional for local development).
+- Vercel AI Gateway credit balance, optional Token Pass remaining credit/reset, and lifetime spend use the deployment OIDC identity (`AI_GATEWAY_API_KEY` is optional for local development).
 - Successful model calls made through the COGNIX model adapter are recorded in a private Vercel Blob ledger with provider/model IDs and provider-reported input/output token counts only. Prompts, responses, user data, and credentials are not stored.
-- Optional read-only provider integrations use server-only environment variables: `OPENAI_ADMIN_KEY`, `ANTHROPIC_ADMIN_API_KEY`, `CURSOR_ADMIN_API_KEY`, `XAI_MANAGEMENT_KEY`, and `XAI_TEAM_ID`. See `.env.example`.
+- Optional read-only provider integrations use server-only environment variables: `OPENAI_ADMIN_KEY`, `ANTHROPIC_ADMIN_API_KEY`, `CURSOR_ADMIN_API_KEY`, `XAI_MANAGEMENT_KEY`, `XAI_TEAM_ID`, `GOOGLE_CLOUD_PROJECT_ID`, `GOOGLE_API_KEY_ID`, and `GOOGLE_CLOUD_MONITORING_SERVICE_ACCOUNT_JSON`. See `.env.example`.
 - OpenAI and Anthropic adapters report API organization usage, not ChatGPT/Codex or personal Claude subscription allowances.
 - Cursor's adapter is Team-scoped and reports included/usage-based team requests plus hourly usage events; it is not a personal Cursor Pro/Ultra quota reader.
 - xAI's Management API reports xAI API team usage and billing, not Grok/X consumer subscription allowance.
+- Gemini Developer API request counts can be read from Google Cloud Monitoring for one API key ID when the project and read-only service-account access are configured. Cloud Monitoring does not provide Gemini token totals or a personal Gemini Advanced quota in this integration.
 - Personal ChatGPT/Codex, Claude, Grok/X, and Gemini subscription quotas are marked as not exposed when no supported public individual-account endpoint is available. The dashboard links to each provider's own usage page instead of scraping private web endpoints.
 - Gemini Developer API and personal Gemini Advanced usage are not conflated. Google AI Studio/Cloud usage dashboards remain the source of truth until a supported project-level Monitoring connector is configured.
 
