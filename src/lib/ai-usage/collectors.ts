@@ -480,21 +480,6 @@ async function collectCursor(): Promise<AccountUsageSource> {
       documentationUrl: "https://prod.cursor.com/docs/account/teams/admin-api",
     });
   }
-    return makeSource({
-      id: "cursor-team",
-      name,
-      product: "Cursor Team usage",
-      accountScope: "Cursor Team admin API",
-      state: "error",
-      recommendedRefreshSeconds: 3600,
-      message: apiErrorMessage(result.status),
-      lastCheckedAt: new Date().toISOString(),
-      periodStart: period.start.toISOString(),
-      periodEnd: period.end.toISOString(),
-      documentationUrl: "https://prod.cursor.com/docs/account/teams/admin-api",
-    });
-  }
-
   const parsed = parseCursorDailyUsage({ data: dailyRows });
   let eventRows: JsonRecord[] = [];
   let eventFetchSucceeded = true;
