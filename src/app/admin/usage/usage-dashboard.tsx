@@ -106,8 +106,20 @@ function Metric({
 }
 
 function AccountCard({ source }: { source: AccountUsageSource }) {
-  const hasRealMetrics = source.state === "connected" && [totals.requests, totals.inputTokens, totals.outputTokens, totals.totalTokens, totals.costUsd, totals.creditBalanceUsd, totals.tokenPassBalanceUsd, totals.lifetimeSpendUsd].some((value) => value !== null);
   const totals = source.totals;
+  const hasRealMetrics = source.state === "connected" && [
+    totals.requests,
+    totals.billableRequestUnits,
+    totals.inputTokens,
+    totals.outputTokens,
+    totals.totalTokens,
+    totals.costUsd,
+    totals.creditBalanceUsd,
+    totals.tokenPassBalanceUsd,
+    totals.lifetimeSpendUsd,
+    totals.includedRequests,
+    totals.usageBasedRequests,
+  ].some((value) => value !== null);
   return (
     <article className={styles.accountCard}>
       <div className={styles.accountHeader}>
@@ -214,11 +226,17 @@ export default function UsageDashboard() {
   const { snapshot, loading, refreshing, error, refresh } = useAccountTelemetry();
   const connected = snapshot?.apiAccounts.filter((source) => source.state === "connected").length ?? 0;
   const actualSources = snapshot?.apiAccounts.filter((source) => source.state === "connected") ?? [];
-  const requestCount = actualSources.reduce((sum, source) => sum + (source.totals.requests ?? 0), 0);
-  const inputTokens = actualSources.reduce((sum, source) => sum + (source.totals.inputTokens ?? 0), 0);
-  const outputTokens = actualSources.reduce((sum, source) => sum + (source.totals.outputTokens ?? 0), 0);
-  const apiCost = actualSources.reduce((sum, source) => sum + (source.totals.costUsd ?? 0), 0);
-  const hasCost = actualSources.some((source) => source.totals.costUsd !== null);
+  const requestValues = actualSources.map((source) => source.totals.requests).filter((value): value is number => value !== null);
+  const inputValues = actualSources.map((source) => source.totals.inputTokens).filter((value): value is number => value !== null);
+  const outputValues = actualSources.map((source) => source.totals.outputTokens).filter((value): value is number => value !== null);
+  const costValues = actualSources.map((source) => source.totals.costUsd).filter((value): value is number => value !== null);
+  const hasRequests = requestValues.length > 0;
+  const hasTokens = inputValues.length > 0 || outputValues.length > 0;
+  const requestCount = requestValues.reduce((sum, value) => sum + value, 0);
+  const inputTokens = inputValues.reduce((sum, value) => sum + value, 0);
+  const outputTokens = outputValues.reduce((sum, value) => sum + value, 0);
+  const apiCost = costValues.reduce((sum, value) => sum + value, 0);
+  const hasCost = costValues.length > 0;
   const subscriptionConnected = snapshot?.subscriptions.filter((item) => item.state === "connected").length ?? 0;
   const notExposed = snapshot?.subscriptions.filter((item) => item.state === "not_exposed").length ?? 0;
 
@@ -271,13 +289,13 @@ export default function UsageDashboard() {
           </div>
           <div className={styles.statCard}>
             <span>API requests · 7 days</span>
-            <strong>{loading && !snapshot ? "…" : formatNumber(requestCount)}</strong>
-            <small>Across connected sources with request counts</small>
+            <strong>{loading && !snapshot ? "…" : hasRequests ? formatNumber(requestCount) : "—"}</strong>
+            <small>Only providers that return request totals</small>
           </div>
           <div className={styles.statCard}>
             <span>API tokens · 7 days</span>
-            <strong>{loading && !snapshot ? "…" : formatNumber(inputTokens + outputTokens)}</strong>
-            <small>{formatNumber(inputTokens)} input · {formatNumber(outputTokens)} output</small>
+            <strong>{loading && !snapshot ? "…" : hasTokens ? formatNumber(inputTokens + outputTokens) : "—"}</strong>
+            <small>{inputValues.length ? formatNumber(inputTokens) : "—"} input · {outputValues.length ? formatNumber(outputTokens) : "—"} output</small>
           </div>
           <div className={styles.statCard}>
             <span>Reported API cost · 7 days</span>
@@ -289,7 +307,7 @@ export default function UsageDashboard() {
         <section className={styles.sectionHeader}>
           <div>
             <h2>API account usage</h2>
-            <p>Provider usage reports where available; lightweight key checks where account quotas are not exposed.</p>
+            <p>Provider usage reports where available; simple key checks where account-wide quotas are not exposed.</p>
           </div>
           <span className={styles.sectionHint}><Icon name="shield" size={14} /> Admin-session protected</span>
         </section>
@@ -356,13 +374,13 @@ export default function UsageDashboard() {
           </div>
           <div className={styles.envGrid}>
             <div><strong>OPENAI_ADMIN_KEY</strong><span>OpenAI organization Admin API key · expected prefix sk-admin-</span></div>
-            <div><strong>ANTHROPIC_USAGE_API_KEY</strong><span>Unscoped Claude Console personal/service-account key or Admin API key. Workspace-scoped keys are not supported.</span></div>
+            <div><strong>ANTHROPIC_ADMIN_API_KEY</strong><span>Existing Admin key is supported. An unscoped personal or service-account key also works; workspace-scoped keys do not.</span></div>
             <div><strong>CURSOR_ADMIN_API_KEY</strong><span>Cursor Team Admin API key · hourly refresh recommended</span></div>
             <div><strong>XAI_MANAGEMENT_KEY</strong><span>xAI Management API key · read usage permission</span></div>
             <div><strong>XAI_TEAM_ID</strong><span>Team ID associated with the xAI Management API key</span></div>
-            <div><strong>GEMINI_API_KEY</strong><span>One Google AI Studio API key. Verifies key access without generation calls; quota totals remain in the AI Studio dashboard.</span></div>
+            <div><strong>Existing Gemini key</strong><span>Automatically reuses GEMINI_API_KEY, GOOGLE_API_KEY, GOOGLE_GENERATIVE_AI_API_KEY, GOOGLE_GEMINI_API_KEY, GOOGLE_GENAI_API_KEY, or GENAI_API_KEY. No extra Google Cloud setup.</span></div>
           </div>
-          <p className={styles.setupFootnote}>Add only the keys you use under Vercel → Cognix → Settings → Environment Variables, then redeploy. Gemini needs only GEMINI_API_KEY—no service account or Cloud Monitoring role. Anthropic accepts an unscoped personal/service-account API key or an Admin API key. Vercel AI Gateway uses the existing deployment OIDC identity.</p>
+          <p className={styles.setupFootnote}>Keep using the existing provider keys already stored in Vercel. Gemini reuses Cognix’s existing Google key variable (no service account, Cloud Monitoring role, or duplicate secret). Anthropic supports an unscoped personal/service-account key or an Admin API key; workspace-scoped keys are not supported. Vercel AI Gateway uses deployment OIDC.</p>
         </section>
 
         <footer className={styles.footer}>
