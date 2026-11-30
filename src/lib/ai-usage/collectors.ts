@@ -15,6 +15,7 @@ type JsonRecord = Record<string, unknown>;
 
 const ZERO_TOTALS: UsageTotals = {
   requests: null,
+  billableRequestUnits: null,
   inputTokens: null,
   outputTokens: null,
   totalTokens: null,
@@ -326,13 +327,46 @@ async function collectAnthropic(): Promise<AccountUsageSource> {
   }
 
   const parsed = parseAnthropicUsage(result.data);
+  const costParams = new URLSearchParams({
+    starting_at: period.start.toISOString(),
+    ending_at: period.end.toISOString(),
+    bucket_width: "1d",
+    limit: "31",
+  });
+  costParams.append("group_by[]", "description");
+  const costReport = await fetchJson("https://api.anthropic.com/v1/organizations/cost_report?" + costParams.toString(), {
+    headers: {
+      "x-api-key": key,
+      "anthropic-version": "2026-10-21",
+    },
+  });
+  const costRows = costReport.ok && costReport.data
+    ? asArray(costReport.data.data).flatMap((bucket) => {
+        const item = asRecord(bucket);
+        return asArray(item?.results).map(asRecord).filter((row): row is JsonRecord => Boolean(row));
+      })
+    : [];
+  const costCents = sumNumbers(costRows.map((row) => row.amount));
+  const costUsd = costCents === null ? null : costCents / 100;
+  const modelCosts = new Map<string, number>();
+  for (const costRow of costRows) {
+    const model = typeof costRow.model === "string" ? costRow.model : "";
+    const amount = numberOrNull(costRow.amount);
+    if (model && amount !== null) modelCosts.set(model, (modelCosts.get(model) ?? 0) + amount / 100);
+  }
+  const models = parsed.models.map((model) => ({
+    ...model,
+    costUsd: modelCosts.has(model.model) ? modelCosts.get(model.model)! : null,
+  }));
   return makeSource({
     id: "anthropic-api",
     name,
     product: "Claude Platform API usage",
     state: "connected",
     accountScope: "Claude Console organization; API metering, not Claude consumer plan limits",
-    message: "Connected. Usage and token counts are reported by Anthropic. Consumer subscription session and weekly limits remain separate and are not exposed by this API.",
+    message: costReport.ok
+      ? "Connected. Anthropic reports organization API token usage and USD cost. Consumer Claude plan limits are a separate surface and are not exposed by this API."
+      : "Connected. Anthropic usage is reported; the separate cost-report endpoint was unavailable and cost is shown as unavailable. Consumer Claude plan limits remain separate.",
     lastCheckedAt: new Date().toISOString(),
     periodStart: period.start.toISOString(),
     periodEnd: period.end.toISOString(),
@@ -342,8 +376,9 @@ async function collectAnthropic(): Promise<AccountUsageSource> {
       inputTokens: parsed.inputTokens,
       outputTokens: parsed.outputTokens,
       totalTokens: parsed.inputTokens !== null && parsed.outputTokens !== null ? parsed.inputTokens + parsed.outputTokens : null,
+      costUsd,
     },
-    models: parsed.models,
+    models,
     documentationUrl: "https://platform.claude.com/docs/en/manage-claude/usage-cost-api",
   });
 }
@@ -423,32 +458,52 @@ async function collectCursor(): Promise<AccountUsageSource> {
   }
 
   const parsed = parseCursorDailyUsage(result.data);
-  const eventsResponse = await fetchJson("https://api.cursor.com/teams/filtered-usage-events", {
-    method: "POST",
-    headers: {
-      Authorization: "Basic " + basic,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      startDate: period.start.getTime(),
-      endDate: period.end.getTime(),
-      page: 1,
-      pageSize: 1000,
-    }),
-  });
+  let eventRows: JsonRecord[] = [];
+  let eventFetchSucceeded = true;
+  let eventHasMore = true;
+  let eventPage = 1;
+  const maxEventPages = 10;
 
-  const eventRows = eventsResponse.ok && eventsResponse.data
-    ? asArray(eventsResponse.data.usageEventsDisplay ?? eventsResponse.data.usageEvents ?? eventsResponse.data.data)
+  while (eventHasMore && eventPage <= maxEventPages) {
+    const eventsResponse = await fetchJson("https://api.cursor.com/teams/filtered-usage-events", {
+      method: "POST",
+      headers: {
+        Authorization: "Basic " + basic,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        startDate: period.start.getTime(),
+        endDate: period.end.getTime(),
+        page: eventPage,
+        pageSize: 1000,
+      }),
+    });
+
+    if (!eventsResponse.ok || !eventsResponse.data) {
+      eventFetchSucceeded = false;
+      eventHasMore = false;
+      break;
+    }
+
+    eventRows.push(
+      ...asArray(eventsResponse.data.usageEvents)
         .map(asRecord)
-        .filter((item): item is JsonRecord => Boolean(item))
-    : [];
-  const eventInput = totalRows(eventRows.map((row) => asRecord(row.tokenUsage)).filter((row): row is JsonRecord => Boolean(row)), ["inputTokens"]);
-  const eventOutput = totalRows(eventRows.map((row) => asRecord(row.tokenUsage)).filter((row): row is JsonRecord => Boolean(row)), ["outputTokens"]);
-  const chargedCents = sumNumbers(eventRows.map((row) => row.chargedCents));
-  const tokenCostCents = totalRows(
-    eventRows.map((row) => asRecord(row.tokenUsage)).filter((row): row is JsonRecord => Boolean(row)),
-    ["totalCents"],
-  );
+        .filter((item): item is JsonRecord => Boolean(item)),
+    );
+    const pagination = asRecord(eventsResponse.data.pagination);
+    eventHasMore = pagination?.hasNextPage === true;
+    eventPage += 1;
+  }
+
+  const eventsComplete = eventFetchSucceeded && !eventHasMore;
+  const eventTokenRows = eventRows
+    .map((row) => asRecord(row.tokenUsage))
+    .filter((row): row is JsonRecord => Boolean(row));
+  const eventInput = eventsComplete ? totalRows(eventTokenRows, ["inputTokens"]) : null;
+  const eventOutput = eventsComplete ? totalRows(eventTokenRows, ["outputTokens"]) : null;
+  const chargedCents = eventsComplete ? sumNumbers(eventRows.map((row) => row.chargedCents)) : null;
+  const tokenCostCents = eventsComplete ? totalRows(eventTokenRows, ["totalCents"]) : null;
+  const billableRequestUnits = eventsComplete ? totalRows(eventRows, ["requestsCosts"]) : null;
   const usageSource: AccountUsageSource = makeSource({
     id: "cursor-team",
     name,
@@ -456,20 +511,21 @@ async function collectCursor(): Promise<AccountUsageSource> {
     state: "connected",
     accountScope: "Cursor Team — includes subscription-included and usage-based activity",
     recommendedRefreshSeconds: 3600,
-    message: eventsResponse.ok
-      ? "Connected. Included/usage-based request counts and hourly token/cost events are Team-reported. This is not a personal Cursor Pro/Ultra quota meter."
-      : "Connected to daily Team activity. Detailed token/cost events could not be fetched; those metrics remain unavailable rather than estimated.",
+    message: eventsComplete
+      ? "Connected. Daily request counts are raw usage events; billable request units, charged cost, and tokens come from the paginated hourly events endpoint. This is Team reporting, not a personal Cursor Pro/Ultra quota meter."
+      : "Connected to daily Team activity. The hourly event pages were incomplete or unavailable, so event-derived tokens, cost, and billable request units are not reported."
     lastCheckedAt: new Date().toISOString(),
     periodStart: period.start.toISOString(),
     periodEnd: period.end.toISOString(),
     totals: {
       ...ZERO_TOTALS,
-      requests: parsed.requests ?? (eventRows.length ? eventRows.length : null),
-      inputTokens: eventInput ?? parsed.inputTokens,
-      outputTokens: eventOutput ?? parsed.outputTokens,
+      requests: parsed.requests ?? (eventsComplete ? eventRows.length : null),
+      billableRequestUnits,
+      inputTokens: eventInput,
+      outputTokens: eventOutput,
       totalTokens: eventInput !== null && eventOutput !== null
         ? eventInput + eventOutput
-        : (parsed.inputTokens !== null && parsed.outputTokens !== null ? parsed.inputTokens + parsed.outputTokens : null),
+        : null,
       costUsd: chargedCents !== null ? chargedCents / 100 : tokenCostCents !== null ? tokenCostCents / 100 : null,
       includedRequests: parsed.includedRequests,
       usageBasedRequests: parsed.usageBasedRequests,
@@ -872,7 +928,7 @@ function subscriptionSources(cursorConnected: boolean) {
       planType: "Service not identified",
       state: "not_configured" as const,
       message: "Hermes may refer to different services or model providers. No provider account can be queried until its exact service is identified and a supported usage endpoint is available.",
-      usageUrl: "https://github.com/",
+
     },
   ];
 }
