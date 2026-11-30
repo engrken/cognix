@@ -1,350 +1,219 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
 import styles from "./usage-dashboard.module.css";
-import { formatResetEta, useAgentTelemetry } from "./use-agent-telemetry";
-import type { AgentStatus, TelemetryAgent, TelemetryLog } from "./types";
+import { useAccountTelemetry } from "./use-agent-telemetry";
+import type {
+  AccountConnectionState,
+  AccountUsageSource,
+  SubscriptionAvailability,
+} from "@/lib/ai-usage/types";
 
-type ViewMode = "simple" | "detailed";
-type LogFilter = "all" | "info" | "warning" | "error";
-type IconName = "refresh" | "zap" | "activity" | "terminal" | "pause" | "play" | "trash" | "chevron" | "clock";
-
-const statusLabel: Record<AgentStatus, string> = {
-  active: "Streaming",
-  standby: "Ready",
-  warning: "Near limit",
-  exceeded: "Exceeded",
-};
-
-const statusColor: Record<AgentStatus, string> = {
-  active: "#10b981",
-  standby: "#06b6d4",
-  warning: "#f59e0b",
-  exceeded: "#ef4444",
-};
-
-const modelNames: Record<string, string> = {
-  "claude-ultra": "Claude Ultra",
-  "codex-max": "Codex Max",
-  "grok-bot": "Grok Bot",
-  "gemini-google": "Gemini Google",
-  "cursor-x-super": "Cursor X Super",
-  "grok-x-super": "Grok X Super",
-  "hermes-payg": "Hermes Pay-per-use",
-  cognix: "COGNIX",
-};
+type IconName = "refresh" | "activity" | "database" | "wallet" | "key" | "external" | "shield" | "clock" | "alert";
 
 function Icon({ name, size = 16 }: { name: IconName; size?: number }) {
-  const common = { width: size, height: size, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.8, strokeLinecap: "round" as const, strokeLinejoin: "round" as const, "aria-hidden": true as const };
+  const common = {
+    width: size,
+    height: size,
+    viewBox: "0 0 24 24",
+    fill: "none",
+    stroke: "currentColor",
+    strokeWidth: 1.8,
+    strokeLinecap: "round" as const,
+    strokeLinejoin: "round" as const,
+    "aria-hidden": true as const,
+  };
   switch (name) {
     case "refresh":
       return <svg {...common}><path d="M20 7v5h-5" /><path d="M4.9 9A8 8 0 0 1 18.6 6L20 12M4 17v-5h5" /><path d="M19.1 15A8 8 0 0 1 5.4 18L4 12" /></svg>;
-    case "zap":
-      return <svg {...common}><path d="m13 2-3 8h7l-6 12 1-9H6l7-11Z" /></svg>;
     case "activity":
       return <svg {...common}><path d="M3 12h4l3-8 4 16 3-8h4" /></svg>;
-    case "terminal":
-      return <svg {...common}><rect x="3" y="4" width="18" height="16" rx="2" /><path d="m7 9 3 3-3 3m6 0h4" /></svg>;
-    case "pause":
-      return <svg {...common}><path d="M9 5v14M15 5v14" /></svg>;
-    case "play":
-      return <svg {...common}><path d="m8 5 12 7-12 7V5Z" /></svg>;
-    case "trash":
-      return <svg {...common}><path d="M3 6h18M8 6V4h8v2m3 0-1 14H6L5 6m4 4v6m6-6v6" /></svg>;
-    case "chevron":
-      return <svg {...common}><path d="m6 9 6 6 6-6" /></svg>;
+    case "database":
+      return <svg {...common}><ellipse cx="12" cy="5" rx="8" ry="3" /><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3" /></svg>;
+    case "wallet":
+      return <svg {...common}><path d="M4 6.5A2.5 2.5 0 0 1 6.5 4H20v16H6.5A2.5 2.5 0 0 1 4 17.5z" /><path d="M4 7h16M15 13h5" /><circle cx="15" cy="13" r=".6" fill="currentColor" /></svg>;
+    case "key":
+      return <svg {...common}><circle cx="8" cy="15" r="5" /><path d="m11.5 11.5 8-8 2 2-2 2 2 2-3 3-2-2-3.5 3.5" /></svg>;
+    case "external":
+      return <svg {...common}><path d="M14 4h6v6m0-6-9 9" /><path d="M18 13v6a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h6" /></svg>;
+    case "shield":
+      return <svg {...common}><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z" /><path d="m9 12 2 2 4-4" /></svg>;
     case "clock":
       return <svg {...common}><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg>;
+    case "alert":
+      return <svg {...common}><path d="m10.3 3.9-8 14a2 2 0 0 0 1.7 3h16a2 2 0 0 0 1.7-3l-8-14a2 2 0 0 0-3.4 0Z" /><path d="M12 9v4m0 4h.01" /></svg>;
   }
 }
 
-function BrandMark({ provider }: { provider: string }) {
-  const first = provider === "Anthropic" ? "A" : provider === "OpenAI" ? "O" : provider === "Google" ? "G" : provider === "xAI" ? "X" : provider === "Cursor" ? "C" : "H";
-  return <span className={styles.brandMark} data-provider={provider}>{first}</span>;
+function formatNumber(value: number | null | undefined) {
+  if (value === null || value === undefined || !Number.isFinite(value)) return "—";
+  return new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 }).format(value);
 }
 
-function ProgressRing({ agent }: { agent: TelemetryAgent }) {
-  const radius = 47;
-  const circumference = 2 * Math.PI * radius;
-  const percentage = agent.type === "pay-per-use" ? 0 : Math.min(100, Math.max(0, agent.usedPercentage));
-  const offset = circumference - (percentage / 100) * circumference;
-  const color = statusColor[agent.status];
+function formatUsd(value: number | null | undefined) {
+  if (value === null || value === undefined || !Number.isFinite(value)) return "—";
+  return new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency: "USD",
+    minimumFractionDigits: value < 0.01 && value > 0 ? 6 : 2,
+    maximumFractionDigits: 6,
+  }).format(value);
+}
 
+function formatDate(value: string | null | undefined) {
+  if (!value) return "Not reported";
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return "Not reported";
+  return date.toLocaleString("en-PH", {
+    timeZone: "Asia/Manila",
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  });
+}
+
+function stateLabel(state: AccountConnectionState | SubscriptionAvailability["state"]) {
+  switch (state) {
+    case "connected": return "Connected";
+    case "not_configured": return "Not configured";
+    case "unsupported": return "Unsupported";
+    case "not_exposed": return "Not exposed by provider";
+    case "error": return "Connection error";
+  }
+}
+
+function StatePill({ state }: { state: AccountConnectionState | SubscriptionAvailability["state"] }) {
+  return <span className={styles.statePill} data-state={state}>{stateLabel(state)}</span>;
+}
+
+function Metric({
+  label,
+  value,
+  note,
+}: {
+  label: string;
+  value: string;
+  note?: string;
+}) {
   return (
-    <div className={styles.ringWrap}>
-      <svg className={agent.isActivelyStreaming ? styles.glowingRing : styles.ring} viewBox="0 0 112 112" role="img" aria-label={agent.type === "pay-per-use" ? "Pay per use billing" : percentage.toFixed(1) + " percent used"}>
-        <circle className={styles.ringTrack} cx="56" cy="56" r={radius} />
-        {agent.type !== "pay-per-use" && (
-          <circle
-            className={styles.ringProgress}
-            cx="56"
-            cy="56"
-            r={radius}
-            stroke={color}
-            strokeDasharray={circumference}
-            strokeDashoffset={offset}
-          />
-        )}
-      </svg>
-      <div className={styles.ringCenter}>
-        <strong>{agent.type === "pay-per-use" ? "∞" : agent.resetEta}</strong>
-        <span>{agent.type === "pay-per-use" ? "PAY-PER-USE" : "UNTIL RESET"}</span>
-      </div>
+    <div className={styles.metric}>
+      <span>{label}</span>
+      <strong>{value}</strong>
+      {note && <small>{note}</small>}
     </div>
   );
 }
 
-function AgentCard({ agent }: { agent: TelemetryAgent }) {
+function AccountCard({ source }: { source: AccountUsageSource }) {
+  const hasRealMetrics = source.state === "connected";
+  const totals = source.totals;
   return (
-    <article className={styles.agentCard} data-status={agent.status}>
-      <div className={styles.cardTop}>
-        <div className={styles.modelIdentity}>
-          <BrandMark provider={agent.provider} />
-          <div className={styles.modelNameWrap}>
-            <h3>{agent.name}</h3>
-            <span>{agent.provider}</span>
+    <article className={styles.accountCard}>
+      <div className={styles.accountHeader}>
+        <div className={styles.accountIdentity}>
+          <span className={styles.providerGlyph} data-provider={source.id}>{source.name.slice(0, 1)}</span>
+          <div>
+            <h3>{source.name}</h3>
+            <p>{source.product}</p>
           </div>
         </div>
-        <span className={styles.statusIndicator} data-status={agent.status} title={statusLabel[agent.status]} aria-label={statusLabel[agent.status]} />
+        <StatePill state={source.state} />
       </div>
-      <div className={styles.ringArea}>
-        <ProgressRing agent={agent} />
-      </div>
-      <div className={styles.cardFooter}>
-        <div className={styles.resetDate}>
-          <Icon name="clock" size={12} />
-          <span>{agent.resetTimestamp}</span>
+      <p className={styles.accountScope}>{source.accountScope}</p>
+      {hasRealMetrics && (
+        <div className={styles.accountMetrics}>
+          <Metric label="Requests · 7 days" value={formatNumber(totals.requests)} />
+          <Metric label="Input tokens" value={formatNumber(totals.inputTokens)} />
+          <Metric label="Output tokens" value={formatNumber(totals.outputTokens)} />
+          <Metric label="API cost · 7 days" value={formatUsd(totals.costUsd)} />
+          {totals.includedRequests !== null && (
+            <Metric label="Included requests" value={formatNumber(totals.includedRequests)} note="Team allowance usage" />
+          )}
+          {totals.usageBasedRequests !== null && (
+            <Metric label="Usage-based requests" value={formatNumber(totals.usageBasedRequests)} />
+          )}
+          {totals.creditBalanceUsd !== null && (
+            <Metric label="Credit balance" value={formatUsd(totals.creditBalanceUsd)} note="Current Vercel Gateway balance" />
+          )}
+          {totals.lifetimeSpendUsd !== null && (
+            <Metric label="Lifetime spend" value={formatUsd(totals.lifetimeSpendUsd)} />
+          )}
         </div>
-        <div className={styles.cardUsage}>
-          <strong>{agent.type === "pay-per-use" ? "Billed per call" : agent.usedPercentage.toFixed(1) + "% used"}</strong>
-          <span className={styles.statusText} data-status={agent.status}>{statusLabel[agent.status]}</span>
-        </div>
+      )}
+      <p className={styles.accountMessage} data-state={source.state}>
+        {source.message}
+      </p>
+      {hasRealMetrics && source.models.length > 0 && (
+        <details className={styles.modelBreakdown}>
+          <summary>Model breakdown <span>{source.models.length} models</span></summary>
+          <div className={styles.modelRows}>
+            {source.models.map((model) => (
+              <div className={styles.modelRow} key={model.model}>
+                <span>{model.model}</span>
+                <span>{formatNumber(model.requests)} requests</span>
+                <span>{formatNumber(
+                  model.inputTokens !== null && model.outputTokens !== null
+                    ? model.inputTokens + model.outputTokens
+                    : null
+                )} tokens</span>
+                <span>{formatUsd(model.costUsd)}</span>
+              </div>
+            ))}
+          </div>
+        </details>
+      )}
+      <div className={styles.accountFooter}>
+        <span>Last checked: {formatDate(source.lastCheckedAt)}</span>
+        <span>Refresh target: {Math.round(source.recommendedRefreshSeconds / 60)} min</span>
+        {source.documentationUrl && (
+          <a href={source.documentationUrl} target="_blank" rel="noreferrer">
+            Provider docs <Icon name="external" size={12} />
+          </a>
+        )}
       </div>
     </article>
   );
 }
 
-function PaceScatter({ agents }: { agents: TelemetryAgent[] }) {
-  const [selectedModelId, setSelectedModelId] = useState<string | null>(null);
-  const selected = agents.find((agent) => agent.id === selectedModelId) ?? null;
-  const quotaAgents = agents.filter((agent) => agent.type === "quota");
-  const left = 54;
-  const top = 28;
-  const plotWidth = 476;
-  const plotHeight = 248;
-  const xFor = (value: number) => left + (value / 100) * plotWidth;
-  const yFor = (value: number) => top + ((100 - value) / 100) * plotHeight;
-  const ticks = [0, 20, 40, 60, 80, 100];
-
+function SubscriptionCard({ item }: { item: SubscriptionAvailability }) {
   return (
-    <section className={styles.panel}>
-      <div className={styles.panelHeading}>
+    <article className={styles.subscriptionCard}>
+      <div className={styles.subscriptionTop}>
         <div>
-          <h2>Pace Scatter Analysis</h2>
-          <p>Are you using it faster than the window passes?</p>
+          <h3>{item.name}</h3>
+          <span>{item.planType}</span>
         </div>
-        <span className={styles.chartLegend}><i /> On pace</span>
+        <StatePill state={item.state} />
       </div>
-      <div className={styles.scatterWrap}>
-        <svg className={styles.scatter} viewBox="0 0 560 340" role="img" aria-label="Scatter chart comparing quota used percentage against time elapsed percentage">
-          {ticks.map((tick) => (
-            <g key={tick}>
-              <line x1={left} y1={yFor(tick)} x2={left + plotWidth} y2={yFor(tick)} className={styles.gridLine} />
-              <line x1={xFor(tick)} y1={top} x2={xFor(tick)} y2={top + plotHeight} className={styles.gridLine} />
-              <text x={left - 12} y={yFor(tick) + 4} textAnchor="end" className={styles.axisTick}>{tick}</text>
-              <text x={xFor(tick)} y={top + plotHeight + 22} textAnchor="middle" className={styles.axisTick}>{tick}</text>
-            </g>
-          ))}
-          <line x1={left} y1={top + plotHeight} x2={left + plotWidth} y2={top} className={styles.axisLine} />
-          <path d={"M " + left + " " + yFor(0) + " L " + (left + plotWidth) + " " + yFor(100)} className={styles.paceLine} />
-          <text x="72" y="50" className={styles.zoneLabel}>Using faster than time</text>
-          <text x="385" y="261" className={styles.zoneLabel}>Room to spare</text>
-          <text x="470" y="83" className={styles.paceLabel}>ON PACE</text>
-          <text x="293" y="329" textAnchor="middle" className={styles.axisTitle}>TIME ELAPSED %</text>
-          <text x="14" y="155" textAnchor="middle" transform="rotate(-90 14 155)" className={styles.axisTitle}>LIMIT USED %</text>
-          {quotaAgents.map((agent) => {
-            const cx = xFor(agent.timeElapsedPct);
-            const cy = yFor(agent.usedPercentage);
-            const isSelected = selectedModelId === agent.id;
-            return (
-              <g
-                key={agent.id}
-                role="button"
-                tabIndex={0}
-                aria-label={agent.name + ": " + agent.usedPercentage.toFixed(1) + "% used, " + agent.currentTokensPerSec + " tokens per second, reset in " + agent.resetEta}
-                onMouseEnter={() => setSelectedModelId(agent.id)}
-                onMouseLeave={() => setSelectedModelId(null)}
-                onFocus={() => setSelectedModelId(agent.id)}
-                onBlur={() => setSelectedModelId(null)}
-                onClick={() => setSelectedModelId(isSelected ? null : agent.id)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter" || event.key === " ") {
-                    event.preventDefault();
-                    setSelectedModelId(isSelected ? null : agent.id);
-                  }
-                }}
-              >
-                {isSelected && <circle cx={cx} cy={cy} r="13" fill={statusColor[agent.status]} opacity=".16" />}
-                <circle cx={cx} cy={cy} r={isSelected ? 6.5 : 5.5} fill={statusColor[agent.status]} stroke="#0b0f17" strokeWidth="2" className={styles.scatterDot} />
-                <title>{agent.name} · {agent.usedPercentage.toFixed(1)}% used · {agent.currentTokensPerSec ?? 0} tok/s</title>
-              </g>
-            );
-          })}
-        </svg>
-        {selected && (
-          <div className={styles.chartTooltip} role="status">
-            <strong>{selected.name}</strong>
-            <span><b>{selected.usedPercentage.toFixed(1)}%</b> limit used</span>
-            <span><b>{selected.currentTokensPerSec ?? 0}</b> tok/s · reset in {selected.resetEta}</span>
-          </div>
-        )}
-      </div>
-      <div className={styles.chartFooter}>
-        <span><i className={styles.dotActive} /> Above pace = elevated risk</span>
-        <span><i className={styles.dotCyan} /> Below pace = runway remaining</span>
-      </div>
-    </section>
+      <p>{item.message}</p>
+      <a href={item.usageUrl} target="_blank" rel="noreferrer">
+        Open provider usage page <Icon name="external" size={12} />
+      </a>
+    </article>
   );
 }
 
-function ResetRunway({ agents }: { agents: TelemetryAgent[] }) {
-  const sorted = useMemo(() => [...agents].sort((a, b) => {
-    if (a.resetRemainingSeconds === null) return b.resetRemainingSeconds === null ? 0 : 1;
-    if (b.resetRemainingSeconds === null) return -1;
-    return a.resetRemainingSeconds - b.resetRemainingSeconds;
-  }), [agents]);
-
+function LoadingState() {
   return (
-    <section className={styles.panel}>
-      <div className={styles.panelHeading}>
-        <div>
-          <h2>Reset Runway Matrix</h2>
-          <p>Time until each limit refills, soonest first</p>
-        </div>
-        <span className={styles.matrixCount}>{agents.length} agents</span>
-      </div>
-      <div className={styles.matrixHeader}>
-        <span>PROVIDER / TIER</span>
-        <span>CAPACITY USED</span>
-        <span>RESET ETA</span>
-        <span>USED</span>
-      </div>
-      <div className={styles.matrixRows}>
-        {sorted.map((agent) => (
-          <div className={styles.matrixRow} key={agent.id}>
-            <div className={styles.matrixProvider}>
-              <BrandMark provider={agent.provider} />
-              <div><strong>{agent.name}</strong><span>{agent.provider}</span></div>
-            </div>
-            <div className={styles.matrixProgress}>
-              {agent.type === "pay-per-use" ? (
-                <div className={styles.paygTrack}><span>Usage-based billing</span></div>
-              ) : (
-                <div
-                  className={styles.progressTrack}
-                  role="progressbar"
-                  aria-label={agent.name + " quota used"}
-                  aria-valuemin={0}
-                  aria-valuemax={100}
-                  aria-valuenow={Math.round(agent.usedPercentage)}
-                >
-                  <span
-                    className={agent.isActivelyStreaming ? styles.animatedProgress : styles.progressFill}
-                    data-status={agent.status}
-                    style={{ width: agent.usedPercentage + "%" }}
-                  />
-                </div>
-              )}
-            </div>
-            <div><span className={styles.etaBadge} data-status={agent.status}>{agent.type === "pay-per-use" ? "∞" : formatResetEta(agent.resetRemainingSeconds) + " est."}</span></div>
-            <strong className={styles.matrixPercent}>{agent.type === "pay-per-use" ? "—" : agent.usedPercentage.toFixed(1) + "%"}</strong>
-          </div>
-        ))}
-      </div>
-    </section>
-  );
-}
-
-function TelemetryTerminal({
-  logs,
-  onClear,
-}: {
-  logs: TelemetryLog[];
-  onClear: () => void;
-}) {
-  const [isOpen, setIsOpen] = useState(true);
-  const [filter, setFilter] = useState<LogFilter>("all");
-  const [paused, setPaused] = useState(false);
-  const listRef = useRef<HTMLDivElement | null>(null);
-  const visibleLogs = useMemo(() => filter === "all" ? logs : logs.filter((log) => log.type === filter), [filter, logs]);
-
-  useEffect(() => {
-    if (!paused && isOpen && listRef.current) {
-      listRef.current.scrollTop = listRef.current.scrollHeight;
-    }
-  }, [visibleLogs, paused, isOpen]);
-
-  const filters: Array<{ id: LogFilter; label: string }> = [
-    { id: "all", label: "ALL" },
-    { id: "info", label: "INFO" },
-    { id: "warning", label: "WARN" },
-    { id: "error", label: "ERROR" },
-  ];
-
-  return (
-    <section className={styles.terminalPanel}>
-      <div className={styles.terminalHeader}>
-        <button type="button" className={styles.terminalTitleButton} onClick={() => setIsOpen((value) => !value)} aria-expanded={isOpen}>
-          <span className={styles.terminalIcon}><Icon name="terminal" size={16} /></span>
-          <span><strong>Telemetry Log</strong><small>Live execution events · {logs.length} retained</small></span>
-          <span className={styles.terminalChevron} data-open={isOpen}><Icon name="chevron" /></span>
-        </button>
-        <div className={styles.terminalControls}>
-          <div className={styles.filterTabs} role="group" aria-label="Filter telemetry logs">
-            {filters.map((item) => (
-              <button key={item.id} type="button" data-active={filter === item.id} onClick={() => setFilter(item.id)}>{item.label}</button>
-            ))}
-          </div>
-          <button type="button" className={styles.iconButton} onClick={() => setPaused((value) => !value)} aria-label={paused ? "Resume auto-scroll" : "Pause auto-scroll"} title={paused ? "Resume auto-scroll" : "Pause auto-scroll"}>
-            <Icon name={paused ? "play" : "pause"} size={14} />
-            <span>{paused ? "Resume" : "Pause scroll"}</span>
-          </button>
-          <button type="button" className={styles.iconButton} onClick={onClear} aria-label="Clear logs"><Icon name="trash" size={14} /><span>Clear</span></button>
-        </div>
-      </div>
-      {isOpen && (
-        <div className={styles.terminalBody} ref={listRef} aria-live="polite" aria-label="Telemetry events">
-          {visibleLogs.length === 0 ? (
-            <div className={styles.emptyLogs}>No events match this filter.</div>
-          ) : visibleLogs.map((log) => (
-            <div className={styles.logLine} key={log.id}>
-              <time>[{log.timestamp}]</time>
-              <span className={styles.logLevel} data-level={log.type}>[{log.type === "warning" ? "WARN" : log.type.toUpperCase()}]</span>
-              <span className={styles.logModel}>[{modelNames[log.modelId] ?? log.modelId}]</span>
-              <span className={styles.logMessage}>{log.message}</span>
-            </div>
-          ))}
-        </div>
-      )}
-    </section>
+    <div className={styles.loadingGrid} aria-label="Loading real account usage">
+      {Array.from({ length: 5 }, (_, index) => <div className={styles.loadingCard} key={index} />)}
+    </div>
   );
 }
 
 export default function UsageDashboard() {
-  const { agents, logs, burstActive, startLoadBurst, refresh, clearLogs } = useAgentTelemetry();
-  const [view, setView] = useState<ViewMode>("detailed");
-  const streamingAgent = agents.find((agent) => agent.isActivelyStreaming && (agent.currentTokensPerSec ?? 0) > 0);
-  const soonestReset = agents
-    .filter((agent) => agent.type === "quota" && agent.resetRemainingSeconds !== null)
-    .sort((a, b) => (a.resetRemainingSeconds ?? Infinity) - (b.resetRemainingSeconds ?? Infinity))[0];
-  const warningCount = agents.filter((agent) => agent.status === "warning").length;
-  const exceededCount = agents.filter((agent) => agent.status === "exceeded").length;
-
-  const healthSummary = exceededCount > 0
-    ? exceededCount + " limit" + (exceededCount === 1 ? "" : "s") + " exceeded"
-    : warningCount > 0
-      ? warningCount + " model" + (warningCount === 1 ? "" : "s") + " nearing limit"
-      : "Limits normal";
+  const { snapshot, loading, refreshing, error, refresh } = useAccountTelemetry();
+  const connected = snapshot?.apiAccounts.filter((source) => source.state === "connected").length ?? 0;
+  const actualSources = snapshot?.apiAccounts.filter((source) => source.state === "connected") ?? [];
+  const requestCount = actualSources.reduce((sum, source) => sum + (source.totals.requests ?? 0), 0);
+  const inputTokens = actualSources.reduce((sum, source) => sum + (source.totals.inputTokens ?? 0), 0);
+  const outputTokens = actualSources.reduce((sum, source) => sum + (source.totals.outputTokens ?? 0), 0);
+  const apiCost = actualSources.reduce((sum, source) => sum + (source.totals.costUsd ?? 0), 0);
+  const hasCost = actualSources.some((source) => source.totals.costUsd !== null);
+  const gateway = snapshot?.apiAccounts.find((source) => source.id === "vercel-ai-gateway");
+  const subscriptionConnected = snapshot?.subscriptions.filter((item) => item.state === "connected").length ?? 0;
+  const notExposed = snapshot?.subscriptions.filter((item) => item.state === "not_exposed").length ?? 0;
 
   return (
     <main className={styles.usageShell}>
@@ -355,63 +224,142 @@ export default function UsageDashboard() {
             <a href="/admin" className={styles.backLink}>← System Admin</a>
             <div className={styles.titleLine}>
               <h1>Usage</h1>
-              <span className={styles.liveBadge}>7 AI AGENTS <i /> REAL-TIME TELEMETRY</span>
+              <span className={styles.liveBadge}><i /> ACCOUNT-BACKED MONITORING</span>
             </div>
-            <p>Quota posture, token velocity, and reset runway across connected model agents.</p>
+            <p>Actual provider-reported usage, credit balances, and subscription visibility across your AI accounts.</p>
           </div>
           <div className={styles.headerActions}>
-            <div className={styles.viewToggle} role="group" aria-label="Dashboard layout">
-              <button type="button" data-active={view === "simple"} onClick={() => setView("simple")}>Simple</button>
-              <button type="button" data-active={view === "detailed"} onClick={() => setView("detailed")}>Detailed</button>
-            </div>
-            <button type="button" className={styles.burstButton} onClick={startLoadBurst} data-active={burstActive}>
-              <Icon name="zap" size={15} /> {burstActive ? "Burst running…" : "Simulate Load Burst"}
-            </button>
-            <span className={styles.connectionPill} title="Local browser simulation. No provider API quota feed is connected."><i /> SIMULATION ACTIVE</span>
-            <button type="button" className={styles.refreshButton} onClick={refresh} aria-label="Refresh telemetry simulation" title="Refresh telemetry simulation">
-              <Icon name="refresh" size={16} /><span>Refresh</span>
+            <span className={styles.connectionPill} data-state={connected > 0 ? "connected" : "not_configured"}>
+              <i /> {connected} API source{connected === 1 ? "" : "s"} connected
+            </span>
+            <button type="button" className={styles.refreshButton} onClick={refresh} disabled={refreshing}>
+              <Icon name="refresh" size={15} /> {refreshing ? "Refreshing…" : "Refresh accounts"}
             </button>
           </div>
         </header>
 
-        <section className={styles.telemetryBar} aria-live="polite">
+        <section className={styles.telemetryBar}>
           <span className={styles.livePulse}><i /></span>
-          <strong>{healthSummary}</strong>
+          <strong>{snapshot ? "Provider account checks completed" : "Waiting for account checks"}</strong>
           <span className={styles.barDivider} />
-          <span>{streamingAgent ? streamingAgent.name + " streaming @ " + (streamingAgent.currentTokensPerSec ?? 0) + " tok/s" : "No active token stream"}</span>
+          <span>Last update: {formatDate(snapshot?.generatedAt)}</span>
           <span className={styles.barDivider} />
-          <span>Next reset: {soonestReset ? soonestReset.name + " in " + soonestReset.resetEta : "No scheduled reset"}</span>
-          {burstActive && <span className={styles.burstActiveLabel}>LOAD BURST</span>}
+          <span>Auto-refresh: every 5 minutes · Cursor Team data is cached for 1 hour</span>
+          <span className={styles.freshnessNote}>No simulated values</span>
         </section>
 
-        <section className={styles.statGrid} aria-label="Usage overview">
-          <div className={styles.statCard}><span>Quota agents</span><strong>{agents.filter((agent) => agent.type === "quota").length}</strong><small>Across 6 providers</small></div>
-          <div className={styles.statCard}><span>Active streams</span><strong className={styles.statGreen}>{agents.filter((agent) => agent.isActivelyStreaming).length}</strong><small>Live token pulses (simulated)</small></div>
-          <div className={styles.statCard}><span>Near / over limit</span><strong className={warningCount + exceededCount > 0 ? styles.statAmber : ""}>{warningCount + exceededCount}</strong><small>{warningCount} warning · {exceededCount} exceeded</small></div>
-          <div className={styles.statCard}><span>Billing modes</span><strong>6 + 1</strong><small>Quota windows + pay-per-use</small></div>
+        {error && (
+          <div className={styles.errorBanner} role="alert">
+            <Icon name="alert" size={16} />
+            <span>{error}</span>
+            <button type="button" onClick={refresh}>Retry</button>
+          </div>
+        )}
+
+        <section className={styles.statGrid} aria-label="Actual usage overview">
+          <div className={styles.statCard}>
+            <span>Connected API sources</span>
+            <strong>{loading && !snapshot ? "…" : connected}</strong>
+            <small>Providers reporting live account data</small>
+          </div>
+          <div className={styles.statCard}>
+            <span>API requests · 7 days</span>
+            <strong>{loading && !snapshot ? "…" : formatNumber(requestCount)}</strong>
+            <small>Across connected sources with request counts</small>
+          </div>
+          <div className={styles.statCard}>
+            <span>API tokens · 7 days</span>
+            <strong>{loading && !snapshot ? "…" : formatNumber(inputTokens + outputTokens)}</strong>
+            <small>{formatNumber(inputTokens)} input · {formatNumber(outputTokens)} output</small>
+          </div>
+          <div className={styles.statCard}>
+            <span>Reported API cost · 7 days</span>
+            <strong>{loading && !snapshot ? "…" : (hasCost ? formatUsd(apiCost) : "—")}</strong>
+            <small>Only provider costs that returned a value</small>
+          </div>
         </section>
 
         <section className={styles.sectionHeader}>
-          <div><h2>Agent quota overview</h2><p>Live usage windows and time to reset</p></div>
-          <span className={styles.sectionHint}><Icon name="activity" size={14} /> Updates every second</span>
+          <div>
+            <h2>API account usage</h2>
+            <p>Usage and billing data fetched directly from connected provider account APIs.</p>
+          </div>
+          <span className={styles.sectionHint}><Icon name="shield" size={14} /> Admin-session protected</span>
         </section>
 
-        <section className={styles.agentGrid} aria-label="AI agent quota cards">
-          {agents.map((agent) => <AgentCard key={agent.id} agent={agent} />)}
-        </section>
-
-        {view === "detailed" && (
-          <section className={styles.analyticsGrid}>
-            <PaceScatter agents={agents} />
-            <ResetRunway agents={agents} />
+        {loading && !snapshot ? <LoadingState /> : (
+          <section className={styles.accountGrid} aria-label="Provider API account usage">
+            {snapshot?.apiAccounts.map((source) => <AccountCard key={source.id} source={source} />)}
           </section>
         )}
 
-        <TelemetryTerminal logs={logs} onClear={clearLogs} />
+        <section className={styles.sectionHeader}>
+          <div>
+            <h2>Personal subscription allowances</h2>
+            <p>Separate from developer API billing. No quota percentages are shown without a supported account endpoint.</p>
+          </div>
+          <span className={styles.sectionHint}>{subscriptionConnected} connected · {notExposed} not exposed</span>
+        </section>
+        <section className={styles.subscriptionGrid} aria-label="Personal AI subscription account availability">
+          {snapshot?.subscriptions.map((item) => <SubscriptionCard key={item.id} item={item} />)}
+        </section>
+
+        <section className={styles.panel}>
+          <div className={styles.panelHeading}>
+            <div>
+              <h2>Cognix model activity</h2>
+              <p>Successful model calls made by Cognix itself during the last 7 days.</p>
+            </div>
+            <StatePill state={snapshot?.cognixModelUsage.available ? "connected" : "not_configured"} />
+          </div>
+          {snapshot?.cognixModelUsage.available ? (
+            <>
+              <div className={styles.cognixTotals}>
+                <Metric label="Requests" value={formatNumber(snapshot.cognixModelUsage.requests)} />
+                <Metric label="Input tokens" value={formatNumber(snapshot.cognixModelUsage.inputTokens)} />
+                <Metric label="Output tokens" value={formatNumber(snapshot.cognixModelUsage.outputTokens)} />
+                <Metric label="Total tokens" value={formatNumber(snapshot.cognixModelUsage.totalTokens)} />
+              </div>
+              {snapshot.cognixModelUsage.byProvider.length > 0 && (
+                <div className={styles.modelRows}>
+                  {snapshot.cognixModelUsage.byProvider.map((item) => (
+                    <div className={styles.modelRow} key={item.provider}>
+                      <span>{item.provider}</span>
+                      <span>{formatNumber(item.requests)} requests</span>
+                      <span>{formatNumber(item.totalTokens)} tokens</span>
+                      <span>{formatNumber(item.inputTokens)} in / {formatNumber(item.outputTokens)} out</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </>
+          ) : (
+            <p className={styles.accountMessage}>{snapshot?.cognixModelUsage.note ?? "Waiting for the first account check."}</p>
+          )}
+          <p className={styles.ledgerNote}>{snapshot?.cognixModelUsage.note ?? "A privacy-minimized local ledger will record provider-reported token counts from successful Cognix model calls. Prompts and responses are never stored."}</p>
+        </section>
+
+        <section className={styles.panel}>
+          <div className={styles.panelHeading}>
+            <div>
+              <h2>Connect additional API accounts</h2>
+              <p>Store credentials only as Vercel environment variables. Never paste API keys into the dashboard or a chat.</p>
+            </div>
+            <Icon name="key" size={18} />
+          </div>
+          <div className={styles.envGrid}>
+            <div><strong>OPENAI_ADMIN_KEY</strong><span>OpenAI organization Admin API key · Usage permission</span></div>
+            <div><strong>ANTHROPIC_ADMIN_API_KEY</strong><span>Claude Console organization Admin API key</span></div>
+            <div><strong>CURSOR_ADMIN_API_KEY</strong><span>Cursor Team Admin API key · hourly refresh recommended</span></div>
+            <div><strong>XAI_MANAGEMENT_KEY</strong><span>xAI Management API key · read usage permission</span></div>
+            <div><strong>XAI_TEAM_ID</strong><span>Team ID associated with the xAI Management API key</span></div>
+          </div>
+          <p className={styles.setupFootnote}>Add each credential under Vercel → Cognix → Settings → Environment Variables. Use Production and Preview targets as appropriate, then redeploy. Vercel AI Gateway uses Cognix's existing deployment OIDC identity and needs no extra key.</p>
+        </section>
 
         <footer className={styles.footer}>
-          <span><b>COGNIX</b> · Operations telemetry workspace</span>
-          <span>Simulation mode — values are generated in this browser and are not provider-reported quotas.</span>
+          <span><b>COGNIX</b> · Account usage workspace</span>
+          <span>Provider data is shown only when fetched successfully. Missing, unsupported, and failed sources remain distinct.</span>
         </footer>
       </div>
     </main>
