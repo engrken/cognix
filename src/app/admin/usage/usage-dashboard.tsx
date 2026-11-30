@@ -355,8 +355,8 @@ export default function UsageDashboard() {
             <Icon name="key" size={18} />
           </div>
           <div className={styles.envGrid}>
-            <div><strong>OPENAI_ADMIN_KEY</strong><span>OpenAI organization Admin API key · Usage and costs read permissions</span></div>
-            <div><strong>ANTHROPIC_ADMIN_API_KEY</strong><span>Claude Console organization Admin API key</span></div>
+            <div><strong>OPENAI_ADMIN_KEY</strong><span>OpenAI organization Admin API key · expected prefix sk-admin-</span></div>
+            <div><strong>ANTHROPIC_ADMIN_API_KEY</strong><span>Claude Console Admin API key · expected prefix sk-ant-admin01-</span></div>
             <div><strong>CURSOR_ADMIN_API_KEY</strong><span>Cursor Team Admin API key · hourly refresh recommended</span></div>
             <div><strong>XAI_MANAGEMENT_KEY</strong><span>xAI Management API key · read usage permission</span></div>
             <div><strong>XAI_TEAM_ID</strong><span>Team ID associated with the xAI Management API key</span></div>
