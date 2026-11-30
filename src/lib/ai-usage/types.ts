@@ -11,6 +11,8 @@ export interface UsageTotals {
   totalTokens: number | null;
   costUsd: number | null;
   creditBalanceUsd: number | null;
+  tokenPassBalanceUsd: number | null;
+  tokenPassResetsAt: string | null;
   lifetimeSpendUsd: number | null;
   includedRequests: number | null;
   usageBasedRequests: number | null;
