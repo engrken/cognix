@@ -123,7 +123,7 @@ function AccountCard({ source }: { source: AccountUsageSource }) {
       <p className={styles.accountScope}>{source.accountScope}</p>
       {hasRealMetrics && (
         <div className={styles.accountMetrics}>
-          <Metric label="Requests · 7 days" value={formatNumber(totals.requests)} />
+          <Metric label={source.id === "cursor-team" ? "Raw usage events · 7 days" : "Requests · 7 days"} value={formatNumber(totals.requests)} />
           <Metric label="Input tokens" value={formatNumber(totals.inputTokens)} />
           <Metric label="Output tokens" value={formatNumber(totals.outputTokens)} />
           <Metric label="API cost · 7 days" value={formatUsd(totals.costUsd)} />
@@ -132,6 +132,9 @@ function AccountCard({ source }: { source: AccountUsageSource }) {
           )}
           {totals.usageBasedRequests !== null && (
             <Metric label="Usage-based requests" value={formatNumber(totals.usageBasedRequests)} />
+          )}
+          {totals.billableRequestUnits !== null && (
+            <Metric label="Billable request units" value={formatNumber(totals.billableRequestUnits)} note="Summed from Cursor usage events" />
           )}
           {totals.creditBalanceUsd !== null && (
             <Metric label="Credit balance" value={formatUsd(totals.creditBalanceUsd)} note="Vercel Gateway credits; excludes Token Pass" />
