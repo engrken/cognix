@@ -753,7 +753,16 @@ async function collectVercelGateway(): Promise<AccountUsageSource> {
 
 async function collectGeminiDeveloperApi(): Promise<AccountUsageSource> {
   const name = "Gemini Developer API";
-  const key = process.env.GEMINI_API_KEY?.trim() || process.env.GOOGLE_API_KEY?.trim();
+  // Reuse the key already configured for Cognix. Accept common Google GenAI
+  // variable names so this integration does not require a duplicate secret.
+  const key = [
+    process.env.GEMINI_API_KEY,
+    process.env.GOOGLE_API_KEY,
+    process.env.GOOGLE_GENERATIVE_AI_API_KEY,
+    process.env.GOOGLE_GEMINI_API_KEY,
+    process.env.GOOGLE_GENAI_API_KEY,
+    process.env.GENAI_API_KEY,
+  ].map((value) => value?.trim()).find((value): value is string => Boolean(value));
 
   if (!key) {
     return makeSource({
@@ -761,7 +770,7 @@ async function collectGeminiDeveloperApi(): Promise<AccountUsageSource> {
       name,
       product: "Gemini Developer API key connection",
       accountScope: "One Google AI Studio API key; not Gemini Advanced consumer-plan quota",
-      message: "Not connected. Add one GEMINI_API_KEY from Google AI Studio. No Google Cloud service account, Monitoring Viewer role, or separate project/key IDs are required for this connection check.",
+      message: "No existing Gemini key was found. This connector reuses GEMINI_API_KEY, GOOGLE_API_KEY, GOOGLE_GENERATIVE_AI_API_KEY, GOOGLE_GEMINI_API_KEY, GOOGLE_GENAI_API_KEY, or GENAI_API_KEY if already configured. No Google Cloud service account, Monitoring Viewer role, or extra project/key IDs are required.",
       documentationUrl: "https://aistudio.google.com/app/usage",
     });
   }
