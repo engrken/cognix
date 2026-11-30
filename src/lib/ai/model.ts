@@ -1,4 +1,5 @@
 import { getVercelOidcToken } from "@vercel/oidc";
+import { recordAiUsageEvent } from "@/lib/ai-usage/ledger";
 
 export type ModelResult = {
   text: string;
@@ -27,6 +28,8 @@ export class ModelGatewayError extends Error {
 }
 
 type GatewayResponse = {
+  id?: string;
+  model?: string;
   choices?: Array<{
     message?: {
       content?: string | Array<{ type?: string; text?: string }>;
@@ -152,12 +155,26 @@ export async function generateModelText(input: {
     throw new ModelGatewayError(502);
   }
 
+  const usage = {
+    inputTokens: payload.usage?.prompt_tokens,
+    outputTokens: payload.usage?.completion_tokens,
+    totalTokens: payload.usage?.total_tokens,
+  };
+
+  // Store provider-reported usage only. The private ledger excludes all prompt
+  // and response content, and a ledger outage must never fail a model request.
+  const reportedModel = payload.model?.trim() || model;
+  const reportedProvider = reportedModel.split("/", 1)[0];
+  await recordAiUsageEvent({
+    provider: reportedProvider === "vmc" ? "vercel-ai-gateway" : reportedProvider,
+    model: reportedModel,
+    inputTokens: usage.inputTokens ?? 0,
+    outputTokens: usage.outputTokens ?? 0,
+    generationId: payload.id ?? null,
+  });
+
   return {
     text: text.trim(),
-    usage: {
-      inputTokens: payload.usage?.prompt_tokens,
-      outputTokens: payload.usage?.completion_tokens,
-      totalTokens: payload.usage?.total_tokens,
-    },
+    usage,
   };
 }
