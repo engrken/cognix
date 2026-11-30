@@ -563,10 +563,8 @@ function parseXaiUsage(data: JsonRecord) {
   const series = asArray(data.timeSeries).map(asRecord).filter((item): item is JsonRecord => Boolean(item));
   let tokenUnits = 0;
   let costUsd = 0;
-  let requests = 0;
   let sawTokens = false;
   let sawCost = false;
-  let sawRequests = false;
 
   for (const entry of series) {
     const group = asArray(entry.group).map((item) => typeof item === "string" ? item.toLowerCase() : "");
@@ -585,17 +583,15 @@ function parseXaiUsage(data: JsonRecord) {
         costUsd += values[1];
         sawCost = true;
       }
-      if (values[2] !== null && values[2] !== undefined) {
-        requests += values[2];
-        sawRequests = true;
-      }
     }
   }
 
   return {
     tokens: sawTokens ? tokenUnits : null,
     costUsd: sawCost ? costUsd : null,
-    requests: sawRequests ? requests : null,
+    // Transactions grouped by unit_type may count one multi-unit request more
+    // than once. Do not present that as an account-wide unique request count.
+    requests: null,
   };
 }
 
@@ -627,7 +623,6 @@ async function collectXai(): Promise<AccountUsageSource> {
       values: [
         { name: "units", aggregation: "AGGREGATION_SUM" },
         { name: "usd", aggregation: "AGGREGATION_SUM" },
-        { name: "transactions", aggregation: "AGGREGATION_SUM" },
       ],
       groupBy: ["unit_type", "description"],
       filters: [],
