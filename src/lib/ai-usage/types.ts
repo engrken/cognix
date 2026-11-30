@@ -48,7 +48,7 @@ export interface SubscriptionAvailability {
   planType: string;
   state: "connected" | "not_exposed" | "not_configured";
   message: string;
-  usageUrl: string;
+  usageUrl?: string;
 }
 
 export interface CognixModelUsage {
