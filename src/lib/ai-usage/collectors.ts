@@ -1,4 +1,3 @@
-import { createSign } from "node:crypto";
 import { getVercelOidcToken } from "@vercel/oidc";
 import { getCognixModelUsage } from "./ledger";
 import type {
@@ -295,26 +294,16 @@ function parseAnthropicUsage(data: JsonRecord) {
 
 async function collectAnthropic(): Promise<AccountUsageSource> {
   const name = "Anthropic API";
-  const key = process.env.ANTHROPIC_ADMIN_API_KEY?.trim();
-  if (key && !key.startsWith("sk-ant-admin01-")) {
-    return makeSource({
-      id: "anthropic-api",
-      name,
-      product: "Claude Platform API usage",
-      accountScope: "Claude Console organization only",
-      state: "error",
-      message: "The Usage & Cost API requires a Claude Console Admin API key beginning sk-ant-admin01-. A service-account key or regular Claude API key is not the documented credential for this reporting endpoint. Replace ANTHROPIC_ADMIN_API_KEY in Vercel.",
-      lastCheckedAt: new Date().toISOString(),
-      documentationUrl: "https://platform.claude.com/docs/en/manage-claude/admin-api-keys",
-    });
-  }
+  const key = process.env.ANTHROPIC_USAGE_API_KEY?.trim()
+    || process.env.ANTHROPIC_ADMIN_API_KEY?.trim()
+    || process.env.ANTHROPIC_API_KEY?.trim();
   if (!key) {
     return makeSource({
       id: "anthropic-api",
       name,
       product: "Claude Platform API usage",
       accountScope: "Claude Console organization only — not an individual Claude Pro/Max/Ultra plan",
-      message: "Not connected. Add ANTHROPIC_ADMIN_API_KEY from a Claude Console organization. Individual consumer Claude subscriptions are not available through this Admin API.",
+      message: "Not connected. Add ANTHROPIC_USAGE_API_KEY (or keep ANTHROPIC_ADMIN_API_KEY). An unscoped organization personal or service-account key can be used; workspace-scoped keys cannot access organization reports. Consumer Claude plan quotas are separate.",
       documentationUrl: "https://platform.claude.com/docs/en/manage-claude/usage-cost-api",
     });
   }
@@ -387,10 +376,10 @@ async function collectAnthropic(): Promise<AccountUsageSource> {
     name,
     product: "Claude Platform API usage",
     state: "connected",
-    accountScope: "Claude Console organization; API metering, not Claude consumer plan limits",
+    accountScope: "Claude Console organization API usage; not personal Claude app session limits",
     message: costReport.ok
-      ? "Connected. Anthropic reports organization API token usage and USD cost. Consumer Claude plan limits are a separate surface and are not exposed by this API."
-      : "Connected. Anthropic usage is reported; the separate cost-report endpoint was unavailable and cost is shown as unavailable. Consumer Claude plan limits remain separate.",
+      ? "Connected. Read-only organization usage and cost reports are fetched directly; these checks do not generate model tokens. Inference usage itself may be billable. Personal Claude app quotas are separate and not exposed."
+      : "Connected. Read-only usage reporting works; the separate cost-report endpoint was unavailable. These checks do not generate model tokens. Personal Claude app quotas remain separate.",
     lastCheckedAt: new Date().toISOString(),
     periodStart: period.start.toISOString(),
     periodEnd: period.end.toISOString(),
@@ -762,161 +751,53 @@ async function collectVercelGateway(): Promise<AccountUsageSource> {
   });
 }
 
-function base64Url(value: string | Buffer) {
-  return Buffer.from(value).toString("base64url");
-}
-
-async function getGoogleMonitoringAccessToken(serviceAccountJson: string): Promise<string | null> {
-  try {
-    const account = JSON.parse(serviceAccountJson) as JsonRecord;
-    const clientEmail = typeof account.client_email === "string" ? account.client_email : "";
-    const privateKey = typeof account.private_key === "string" ? account.private_key : "";
-    const tokenUri = typeof account.token_uri === "string" ? account.token_uri : "https://oauth2.googleapis.com/token";
-
-    // Keep the token exchange endpoint fixed to Google's OAuth server.
-    if (!clientEmail || !privateKey || tokenUri !== "https://oauth2.googleapis.com/token") return null;
-
-    const now = Math.floor(Date.now() / 1000);
-    const unsigned = [
-      base64Url(JSON.stringify({ alg: "RS256", typ: "JWT" })),
-      base64Url(JSON.stringify({
-        iss: clientEmail,
-        scope: "https://www.googleapis.com/auth/monitoring.read",
-        aud: tokenUri,
-        iat: now,
-        exp: now + 3_600,
-      })),
-    ].join(".");
-    const signer = createSign("RSA-SHA256");
-    signer.update(unsigned);
-    signer.end();
-    const assertion = unsigned + "." + signer.sign(privateKey).toString("base64url");
-
-    const response = await fetch(tokenUri, {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({
-        grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
-        assertion,
-      }),
-      cache: "no-store",
-      signal: AbortSignal.timeout(TIMEOUT_MS),
-    });
-    const tokenPayload = asRecord(await response.json().catch(() => null));
-    return response.ok && typeof tokenPayload?.access_token === "string"
-      ? tokenPayload.access_token
-      : null;
-  } catch {
-    return null;
-  }
-}
-
 async function collectGeminiDeveloperApi(): Promise<AccountUsageSource> {
   const name = "Gemini Developer API";
-  const projectId = process.env.GOOGLE_CLOUD_PROJECT_ID?.trim();
-  const apiKeyId = process.env.GOOGLE_API_KEY_ID?.trim();
-  const serviceAccountJson = process.env.GOOGLE_CLOUD_MONITORING_SERVICE_ACCOUNT_JSON?.trim();
+  const key = process.env.GEMINI_API_KEY?.trim() || process.env.GOOGLE_API_KEY?.trim();
 
-  if (!projectId || !apiKeyId || !serviceAccountJson) {
+  if (!key) {
     return makeSource({
       id: "gemini-developer-api",
       name,
-      product: "Google AI Studio / Gemini API request monitoring",
-      accountScope: "Gemini Developer API key scoped to one Google Cloud project; not Gemini Advanced subscription usage",
-      message: "Not connected. Add GOOGLE_CLOUD_PROJECT_ID, GOOGLE_API_KEY_ID, and GOOGLE_CLOUD_MONITORING_SERVICE_ACCOUNT_JSON. The service account needs Monitoring Viewer access on the project. Use a restricted Gemini API key and its non-secret key ID.",
-      documentationUrl: "https://ai.google.dev/gemini-api/docs/monitoring",
+      product: "Gemini Developer API key connection",
+      accountScope: "One Google AI Studio API key; not Gemini Advanced consumer-plan quota",
+      message: "Not connected. Add one GEMINI_API_KEY from Google AI Studio. No Google Cloud service account, Monitoring Viewer role, or separate project/key IDs are required for this connection check.",
+      documentationUrl: "https://aistudio.google.com/app/usage",
     });
   }
 
-  if (!/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(projectId) || !/^[a-zA-Z0-9_-]{8,128}$/.test(apiKeyId)) {
-    return makeSource({
-      id: "gemini-developer-api",
-      name,
-      product: "Google AI Studio / Gemini API request monitoring",
-      accountScope: "Gemini Developer API key scoped to one Google Cloud project",
-      state: "error",
-      message: "Google Cloud project ID or API key ID has an invalid format. Check the non-secret project and key IDs in Google Cloud Console.",
-      documentationUrl: "https://ai.google.dev/gemini-api/docs/monitoring",
-    });
-  }
-
-  const accessToken = await getGoogleMonitoringAccessToken(serviceAccountJson);
-  if (!accessToken) {
-    return makeSource({
-      id: "gemini-developer-api",
-      name,
-      product: "Google AI Studio / Gemini API request monitoring",
-      accountScope: "Gemini Developer API key scoped to one Google Cloud project",
-      state: "error",
-      message: "Google service-account authentication failed. Confirm the JSON credential is valid and its service account has Monitoring Viewer access. No credential details are logged or returned.",
-      lastCheckedAt: new Date().toISOString(),
-      documentationUrl: "https://cloud.google.com/monitoring/access-control",
-    });
-  }
-
-  const period = periodForDays(7);
-  const filter = [
-    'metric.type = "serviceruntime.googleapis.com/api/request_count"',
-    'resource.type = "consumed_api"',
-    'resource.labels.project_id = "' + projectId + '"',
-    'metric.labels.credential_id = "apikey:' + apiKeyId + '"',
-    'metric.labels.service_name = "generativelanguage.googleapis.com"',
-  ].join(" AND ");
-  const params = new URLSearchParams({
-    filter,
-    "interval.startTime": period.start.toISOString(),
-    "interval.endTime": period.end.toISOString(),
-    "aggregation.alignmentPeriod": "86400s",
-    "aggregation.perSeriesAligner": "ALIGN_SUM",
-    view: "FULL",
-    pageSize: "1000",
-  });
+  // Listing models verifies that the API key is accepted without generating
+  // model output or consuming input/output tokens. The public Developer API
+  // does not expose account-wide remaining quota through this endpoint.
   const result = await fetchJson(
-    "https://monitoring.googleapis.com/v3/projects/" + encodeURIComponent(projectId) + "/timeSeries?" + params.toString(),
-    { headers: { Authorization: "Bearer " + accessToken } },
+    "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1",
+    { headers: { "x-goog-api-key": key } },
   );
 
   if (!result.ok || !result.data) {
     return makeSource({
       id: "gemini-developer-api",
       name,
-      product: "Google AI Studio / Gemini API request monitoring",
-      accountScope: "Gemini Developer API key scoped to one Google Cloud project",
+      product: "Gemini Developer API key connection",
+      accountScope: "One Google AI Studio API key; not Gemini Advanced consumer-plan quota",
       state: "error",
-      message: apiErrorMessage(result.status) + " Confirm Cloud Monitoring API is enabled and the service account has Monitoring Viewer access.",
+      message: apiErrorMessage(result.status) + " Check that the key is active and the Generative Language API is enabled for its project.",
       lastCheckedAt: new Date().toISOString(),
-      periodStart: period.start.toISOString(),
-      periodEnd: period.end.toISOString(),
-      documentationUrl: "https://cloud.google.com/monitoring/api/v3/filters",
+      documentationUrl: "https://aistudio.google.com/app/usage",
     });
   }
-
-  const series = asArray(result.data.timeSeries)
-    .map(asRecord)
-    .filter((item): item is JsonRecord => Boolean(item));
-  const requests = sumNumbers(series.flatMap((item) =>
-    asArray(item.points).map((point) => {
-      const value = asRecord(asRecord(point)?.value);
-      return value?.int64Value ?? value?.doubleValue ?? null;
-    })
-  )) ?? 0;
 
   return makeSource({
     id: "gemini-developer-api",
     name,
-    product: "Google AI Studio / Gemini API request monitoring",
+    product: "Gemini Developer API key connection",
     state: "connected",
-    accountScope: "Project-level request counts filtered to one Gemini API key ID; not a personal Gemini Advanced quota",
-    message: "Connected through Google Cloud Monitoring. Requests are actual Cloud Monitoring counts for this Gemini API key over the last 7 days. Token and cost values are not exposed by this metric and remain unavailable. Metrics can lag by several minutes.",
+    accountScope: "Google AI Studio Developer API key; not Gemini Advanced consumer-plan quota",
+    message: "API key verified with Google's model-list endpoint. This free, read-only check does not generate tokens. Google does not expose account-wide remaining quota or usage totals through this endpoint; view actual usage and rate limits in Google AI Studio Dashboard.",
     lastCheckedAt: new Date().toISOString(),
-    periodStart: period.start.toISOString(),
-    periodEnd: period.end.toISOString(),
-    totals: {
-      ...ZERO_TOTALS,
-      requests,
-    },
+    totals: { ...ZERO_TOTALS },
     recommendedRefreshSeconds: 300,
-    documentationUrl: "https://cloud.google.com/blog/topics/developers-practitioners/api-keys-are-open-secrets",
+    documentationUrl: "https://aistudio.google.com/app/usage",
   });
 }
 
