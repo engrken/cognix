@@ -6,6 +6,7 @@ export type AccountConnectionState =
 
 export interface UsageTotals {
   requests: number | null;
+  billableRequestUnits: number | null;
   inputTokens: number | null;
   outputTokens: number | null;
   totalTokens: number | null;
