@@ -385,7 +385,7 @@ export default function UsageDashboard() {
         </section>
 
         <section className={styles.statGrid} aria-label="Usage overview">
-          <div className={styles.statCard}><span>Quota agents</span><strong>{agents.filter((agent) => agent.type === "quota").length}</strong><small>Across 5 providers</small></div>
+          <div className={styles.statCard}><span>Quota agents</span><strong>{agents.filter((agent) => agent.type === "quota").length}</strong><small>Across 6 providers</small></div>
           <div className={styles.statCard}><span>Active streams</span><strong className={styles.statGreen}>{agents.filter((agent) => agent.isActivelyStreaming).length}</strong><small>Live token pulses (simulated)</small></div>
           <div className={styles.statCard}><span>Near / over limit</span><strong className={warningCount + exceededCount > 0 ? styles.statAmber : ""}>{warningCount + exceededCount}</strong><small>{warningCount} warning · {exceededCount} exceeded</small></div>
           <div className={styles.statCard}><span>Billing modes</span><strong>6 + 1</strong><small>Quota windows + pay-per-use</small></div>
