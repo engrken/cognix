@@ -364,7 +364,7 @@ export default function UsageDashboard() {
             <div><strong>GOOGLE_API_KEY_ID</strong><span>Non-secret Google API key ID (not the API key value)</span></div>
             <div><strong>GOOGLE_CLOUD_MONITORING_SERVICE_ACCOUNT_JSON</strong><span>Service account JSON with Monitoring Viewer role; stored as a Vercel secret</span></div>
           </div>
-          <p className={styles.setupFootnote}>Add each credential under Vercel → Cognix → Settings → Environment Variables. Use Production and Preview targets as appropriate, then redeploy. Vercel AI Gateway uses Cognix's existing deployment OIDC identity and needs no extra key.</p>
+          <p className={styles.setupFootnote}>Add each credential under Vercel → Cognix → Settings → Environment Variables. Use Production and Preview targets as appropriate, then redeploy. Vercel AI Gateway uses Cognix&apos;s existing deployment OIDC identity and needs no extra key.</p>
         </section>
 
         <footer className={styles.footer}>
