@@ -163,9 +163,11 @@ export async function generateModelText(input: {
 
   // Store provider-reported usage only. The private ledger excludes all prompt
   // and response content, and a ledger outage must never fail a model request.
+  const reportedModel = payload.model?.trim() || model;
+  const reportedProvider = reportedModel.split("/", 1)[0];
   await recordAiUsageEvent({
-    provider: model.split("/", 1)[0],
-    model: payload.model?.trim() || model,
+    provider: reportedProvider === "vmc" ? "vercel-ai-gateway" : reportedProvider,
+    model: reportedModel,
     inputTokens: usage.inputTokens ?? 0,
     outputTokens: usage.outputTokens ?? 0,
     generationId: payload.id ?? null,
