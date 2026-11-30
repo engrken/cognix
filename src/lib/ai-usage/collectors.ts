@@ -429,7 +429,7 @@ async function collectCursor(): Promise<AccountUsageSource> {
 
   const period = periodForDays(7);
   const basic = Buffer.from(key + ":").toString("base64");
-  let dailyRows: JsonRecord[] = [];
+  const dailyRows: JsonRecord[] = [];
   let dailyPage = 1;
   let dailyHasMore = true;
   let dailyComplete = true;
@@ -481,7 +481,7 @@ async function collectCursor(): Promise<AccountUsageSource> {
     });
   }
   const parsed = parseCursorDailyUsage({ data: dailyRows });
-  let eventRows: JsonRecord[] = [];
+  const eventRows: JsonRecord[] = [];
   let eventFetchSucceeded = true;
   let eventHasMore = true;
   let eventPage = 1;
