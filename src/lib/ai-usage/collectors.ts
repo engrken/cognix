@@ -145,6 +145,18 @@ function parseOpenAiUsage(data: JsonRecord) {
 async function collectOpenAi(): Promise<AccountUsageSource> {
   const name = "OpenAI API";
   const key = process.env.OPENAI_ADMIN_KEY?.trim();
+  if (key && !key.startsWith("sk-admin-")) {
+    return makeSource({
+      id: "openai-api",
+      name,
+      product: "OpenAI API organization usage",
+      accountScope: "API organization only",
+      state: "error",
+      message: "The configured credential is not an OpenAI organization Admin API key. Use a key created under Organization settings → Admin API keys (prefix sk-admin-); a project API key cannot read organization usage reports.",
+      lastCheckedAt: new Date().toISOString(),
+      documentationUrl: "https://developers.openai.com/api/docs/guides/admin-apis",
+    });
+  }
   if (!key) {
     return makeSource({
       id: "openai-api",
@@ -284,6 +296,18 @@ function parseAnthropicUsage(data: JsonRecord) {
 async function collectAnthropic(): Promise<AccountUsageSource> {
   const name = "Anthropic API";
   const key = process.env.ANTHROPIC_ADMIN_API_KEY?.trim();
+  if (key && !key.startsWith("sk-ant-admin01-")) {
+    return makeSource({
+      id: "anthropic-api",
+      name,
+      product: "Claude Platform API usage",
+      accountScope: "Claude Console organization only",
+      state: "error",
+      message: "The Usage & Cost API requires a Claude Console Admin API key beginning sk-ant-admin01-. A service-account key or regular Claude API key is not the documented credential for this reporting endpoint. Replace ANTHROPIC_ADMIN_API_KEY in Vercel.",
+      lastCheckedAt: new Date().toISOString(),
+      documentationUrl: "https://platform.claude.com/docs/en/manage-claude/admin-api-keys",
+    });
+  }
   if (!key) {
     return makeSource({
       id: "anthropic-api",
