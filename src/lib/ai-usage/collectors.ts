@@ -82,14 +82,13 @@ async function fetchJson(
   init: RequestInit = {},
 ): Promise<{ ok: boolean; status: number; data: JsonRecord | null }> {
   try {
+    const headers = new Headers(init.headers);
+    headers.set("Accept", "application/json");
     const response = await fetch(url, {
       ...init,
       cache: "no-store",
       signal: AbortSignal.timeout(TIMEOUT_MS),
-      headers: {
-        Accept: "application/json",
-        ...(init.headers ?? {}),
-      },
+      headers,
     });
     const data = asRecord(await response.json().catch(() => null));
     return { ok: response.ok, status: response.status, data };
@@ -480,23 +479,41 @@ async function collectCursor(): Promise<AccountUsageSource> {
 
 function parseXaiUsage(data: JsonRecord) {
   const series = asArray(data.timeSeries).map(asRecord).filter((item): item is JsonRecord => Boolean(item));
-  const totals = new Map<string, number>();
+  let tokenUnits = 0;
+  let costUsd = 0;
+  let requests = 0;
+  let sawTokens = false;
+  let sawCost = false;
+  let sawRequests = false;
+
   for (const entry of series) {
-    const group = asArray(entry.group).map((item) => typeof item === "string" ? item : "");
-    const metric = group[0] || "usage";
+    const group = asArray(entry.group).map((item) => typeof item === "string" ? item.toLowerCase() : "");
+    const unitType = group[0] ?? "";
     const points = asArray(entry.dataPoints).map(asRecord).filter((item): item is JsonRecord => Boolean(item));
-    const value = sumNumbers(points.flatMap((point) => asArray(point.values)));
-    if (value !== null) totals.set(metric, (totals.get(metric) ?? 0) + value);
+
+    for (const point of points) {
+      const values = asArray(point.values).map(numberOrNull);
+      // The API returns one numeric value per requested measure, in the same
+      // order as the request: units, usd, transactions.
+      if (unitType.includes("token") && values[0] !== null && values[0] !== undefined) {
+        tokenUnits += values[0];
+        sawTokens = true;
+      }
+      if (values[1] !== null && values[1] !== undefined) {
+        costUsd += values[1];
+        sawCost = true;
+      }
+      if (values[2] !== null && values[2] !== undefined) {
+        requests += values[2];
+        sawRequests = true;
+      }
+    }
   }
+
   return {
-    tokens: sumNumbers([
-      totals.get("Prompt text tokens"),
-      totals.get("Cached prompt text tokens"),
-      totals.get("Completion text tokens"),
-      totals.get("Reasoning text tokens"),
-    ]),
-    costUsd: totals.has("usd") ? totals.get("usd")! : null,
-    requests: totals.has("transactions") ? totals.get("transactions")! : null,
+    tokens: sawTokens ? tokenUnits : null,
+    costUsd: sawCost ? costUsd : null,
+    requests: sawRequests ? requests : null,
   };
 }
 
