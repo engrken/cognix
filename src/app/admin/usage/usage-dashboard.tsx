@@ -134,7 +134,10 @@ function AccountCard({ source }: { source: AccountUsageSource }) {
             <Metric label="Usage-based requests" value={formatNumber(totals.usageBasedRequests)} />
           )}
           {totals.creditBalanceUsd !== null && (
-            <Metric label="Credit balance" value={formatUsd(totals.creditBalanceUsd)} note="Current Vercel Gateway balance" />
+            <Metric label="Credit balance" value={formatUsd(totals.creditBalanceUsd)} note="Vercel Gateway credits; excludes Token Pass" />
+          )}
+          {totals.tokenPassBalanceUsd !== null && (
+            <Metric label="Token Pass remaining" value={formatUsd(totals.tokenPassBalanceUsd)} note={totals.tokenPassResetsAt ? "Resets " + formatDate(totals.tokenPassResetsAt) : "Active Token Pass credit"} />
           )}
           {totals.lifetimeSpendUsd !== null && (
             <Metric label="Lifetime spend" value={formatUsd(totals.lifetimeSpendUsd)} />
@@ -187,9 +190,11 @@ function SubscriptionCard({ item }: { item: SubscriptionAvailability }) {
         <StatePill state={item.state} />
       </div>
       <p>{item.message}</p>
-      <a href={item.usageUrl} target="_blank" rel="noreferrer">
-        Open provider usage page <Icon name="external" size={12} />
-      </a>
+      {item.usageUrl && (
+        <a href={item.usageUrl} target="_blank" rel="noreferrer">
+          Open provider usage page <Icon name="external" size={12} />
+        </a>
+      )}
     </article>
   );
 }
@@ -347,11 +352,14 @@ export default function UsageDashboard() {
             <Icon name="key" size={18} />
           </div>
           <div className={styles.envGrid}>
-            <div><strong>OPENAI_ADMIN_KEY</strong><span>OpenAI organization Admin API key · Usage permission</span></div>
+            <div><strong>OPENAI_ADMIN_KEY</strong><span>OpenAI organization Admin API key · Usage and costs read permissions</span></div>
             <div><strong>ANTHROPIC_ADMIN_API_KEY</strong><span>Claude Console organization Admin API key</span></div>
             <div><strong>CURSOR_ADMIN_API_KEY</strong><span>Cursor Team Admin API key · hourly refresh recommended</span></div>
             <div><strong>XAI_MANAGEMENT_KEY</strong><span>xAI Management API key · read usage permission</span></div>
             <div><strong>XAI_TEAM_ID</strong><span>Team ID associated with the xAI Management API key</span></div>
+            <div><strong>GOOGLE_CLOUD_PROJECT_ID</strong><span>Google Cloud project ID that owns the Gemini API key</span></div>
+            <div><strong>GOOGLE_API_KEY_ID</strong><span>Non-secret Google API key ID (not the API key value)</span></div>
+            <div><strong>GOOGLE_CLOUD_MONITORING_SERVICE_ACCOUNT_JSON</strong><span>Service account JSON with Monitoring Viewer role; stored as a Vercel secret</span></div>
           </div>
           <p className={styles.setupFootnote}>Add each credential under Vercel → Cognix → Settings → Environment Variables. Use Production and Preview targets as appropriate, then redeploy. Vercel AI Gateway uses Cognix's existing deployment OIDC identity and needs no extra key.</p>
         </section>
