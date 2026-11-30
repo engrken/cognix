@@ -367,9 +367,17 @@ function parseCursorDailyUsage(data: JsonRecord) {
   };
 }
 
+let cursorUsageCache: { expiresAt: number; source: AccountUsageSource } | null = null;
+
 async function collectCursor(): Promise<AccountUsageSource> {
   const name = "Cursor";
   const key = process.env.CURSOR_ADMIN_API_KEY?.trim();
+  if (cursorUsageCache && cursorUsageCache.expiresAt > Date.now()) {
+    return {
+      ...cursorUsageCache.source,
+      message: cursorUsageCache.source.message + " Cached for the provider-recommended one-hour refresh interval.",
+    };
+  }
   if (!key) {
     return makeSource({
       id: "cursor-team",
@@ -413,28 +421,61 @@ async function collectCursor(): Promise<AccountUsageSource> {
   }
 
   const parsed = parseCursorDailyUsage(result.data);
-  return makeSource({
+  const eventsResponse = await fetchJson("https://api.cursor.com/teams/filtered-usage-events", {
+    method: "POST",
+    headers: {
+      Authorization: "Basic " + basic,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      startDate: period.start.getTime(),
+      endDate: period.end.getTime(),
+      page: 1,
+      pageSize: 1000,
+    }),
+  });
+
+  const eventRows = eventsResponse.ok && eventsResponse.data
+    ? asArray(eventsResponse.data.usageEventsDisplay ?? eventsResponse.data.usageEvents ?? eventsResponse.data.data)
+        .map(asRecord)
+        .filter((item): item is JsonRecord => Boolean(item))
+    : [];
+  const eventInput = totalRows(eventRows.map((row) => asRecord(row.tokenUsage)).filter((row): row is JsonRecord => Boolean(row)), ["inputTokens"]);
+  const eventOutput = totalRows(eventRows.map((row) => asRecord(row.tokenUsage)).filter((row): row is JsonRecord => Boolean(row)), ["outputTokens"]);
+  const chargedCents = sumNumbers(eventRows.map((row) => row.chargedCents));
+  const tokenCostCents = totalRows(
+    eventRows.map((row) => asRecord(row.tokenUsage)).filter((row): row is JsonRecord => Boolean(row)),
+    ["totalCents"],
+  );
+  const usageSource: AccountUsageSource = makeSource({
     id: "cursor-team",
     name,
     product: "Cursor Team included and usage-based requests",
     state: "connected",
-    accountScope: "Cursor Team — usage includes team-level included requests and usage-based requests",
+    accountScope: "Cursor Team — includes subscription-included and usage-based activity",
     recommendedRefreshSeconds: 3600,
-    message: "Connected. These are hourly-aggregated Team account metrics, not a personal Cursor Pro/Ultra quota meter. The API recommends polling no more than once per hour.",
+    message: eventsResponse.ok
+      ? "Connected. Included/usage-based request counts and hourly token/cost events are Team-reported. This is not a personal Cursor Pro/Ultra quota meter."
+      : "Connected to daily Team activity. Detailed token/cost events could not be fetched; those metrics remain unavailable rather than estimated.",
     lastCheckedAt: new Date().toISOString(),
     periodStart: period.start.toISOString(),
     periodEnd: period.end.toISOString(),
     totals: {
       ...ZERO_TOTALS,
-      requests: parsed.requests,
-      inputTokens: parsed.inputTokens,
-      outputTokens: parsed.outputTokens,
-      totalTokens: parsed.inputTokens !== null && parsed.outputTokens !== null ? parsed.inputTokens + parsed.outputTokens : null,
+      requests: parsed.requests ?? (eventRows.length ? eventRows.length : null),
+      inputTokens: eventInput ?? parsed.inputTokens,
+      outputTokens: eventOutput ?? parsed.outputTokens,
+      totalTokens: eventInput !== null && eventOutput !== null
+        ? eventInput + eventOutput
+        : (parsed.inputTokens !== null && parsed.outputTokens !== null ? parsed.inputTokens + parsed.outputTokens : null),
+      costUsd: chargedCents !== null ? chargedCents / 100 : tokenCostCents !== null ? tokenCostCents / 100 : null,
       includedRequests: parsed.includedRequests,
       usageBasedRequests: parsed.usageBasedRequests,
     },
     documentationUrl: "https://prod.cursor.com/docs/account/teams/admin-api",
   });
+  cursorUsageCache = { expiresAt: Date.now() + 60 * 60 * 1000, source: usageSource };
+  return usageSource;
 }
 
 function parseXaiUsage(data: JsonRecord) {
