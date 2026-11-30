@@ -211,7 +211,6 @@ export default function UsageDashboard() {
   const outputTokens = actualSources.reduce((sum, source) => sum + (source.totals.outputTokens ?? 0), 0);
   const apiCost = actualSources.reduce((sum, source) => sum + (source.totals.costUsd ?? 0), 0);
   const hasCost = actualSources.some((source) => source.totals.costUsd !== null);
-  const gateway = snapshot?.apiAccounts.find((source) => source.id === "vercel-ai-gateway");
   const subscriptionConnected = snapshot?.subscriptions.filter((item) => item.state === "connected").length ?? 0;
   const notExposed = snapshot?.subscriptions.filter((item) => item.state === "not_exposed").length ?? 0;
 
